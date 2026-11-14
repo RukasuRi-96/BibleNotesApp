@@ -8,7 +8,7 @@
   import BiblePanel from './lib/components/BiblePanel.svelte';
   import ModulesDialog from './lib/components/ModulesDialog.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
-  import { app, prefs, toast, toasts } from './lib/state.svelte';
+  import { app, bibleBridge, prefs, toast, toasts } from './lib/state.svelte';
   import { api, errorText, isTauri } from './lib/backend';
   import { copyNoteAsPicture, notePdf, notePng } from './lib/notes/export';
   import type { InkEngine, ToolState } from './lib/ink/engine';
@@ -208,6 +208,9 @@
       if (engine.hasSelection) {
         e.preventDefault();
         noteView.copySelection(false);
+      } else if (!getSelection()?.toString() && bibleBridge.copySelectedVerses?.()) {
+        // verses selected in the Bible panel are copied as text
+        e.preventDefault();
       }
     } else if (ctrl && k === 'x') {
       if (engine.hasSelection) {

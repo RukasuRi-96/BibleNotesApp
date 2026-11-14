@@ -10,17 +10,14 @@ interface StyleDef {
   alpha: number;
 }
 
-// Tuned to feel like OneNote: little lag (low streamline), smooth curves, and a
-// gentle pressure response so normal handwriting keeps an even, solid line.
-const easeOut = (t: number) => Math.sin((t * Math.PI) / 2);
+// Pen input is already filtered (see smooth.ts), so no extra "streamline" lag is
+// added here. Widths react gently to pressure, like OneNote's pens; a mouse or finger
+// draws an even line.
 const STYLES: Record<PenStyle, StyleDef> = {
-  ballpoint: { opts: { thinning: 0.32, smoothing: 0.62, streamline: 0.2, easing: easeOut }, alpha: 1 },
-  fountain: {
-    opts: { thinning: 0.68, smoothing: 0.62, streamline: 0.24, start: { taper: 3 }, end: { taper: 5 } },
-    alpha: 1,
-  },
-  pencil: { opts: { thinning: 0.15, smoothing: 0.5, streamline: 0.2, easing: easeOut }, alpha: 0.82 },
-  highlighter: { opts: { thinning: 0, smoothing: 0.6, streamline: 0.32 }, alpha: 0.36 },
+  ballpoint: { opts: { thinning: 0.25, smoothing: 0.5, streamline: 0 }, alpha: 1 },
+  fountain: { opts: { thinning: 0.6, smoothing: 0.5, streamline: 0, start: { taper: 2 }, end: { taper: 3 } }, alpha: 1 },
+  pencil: { opts: { thinning: 0.12, smoothing: 0.5, streamline: 0 }, alpha: 0.82 },
+  highlighter: { opts: { thinning: 0, smoothing: 0.5, streamline: 0 }, alpha: 0.36 },
 };
 
 export function styleAlpha(style: PenStyle) {
@@ -46,7 +43,7 @@ function outlineToPath(outline: number[][]): Path2D {
 function toInput(pts: Float32Array | number[], pressure: boolean): number[][] {
   const out: number[][] = new Array(pts.length / 3);
   for (let i = 0, j = 0; i < pts.length; i += 3, j++) {
-    out[j] = pressure ? [pts[i], pts[i + 1], Math.max(0.05, pts[i + 2])] : [pts[i], pts[i + 1]];
+    out[j] = [pts[i], pts[i + 1], pressure ? Math.max(0.05, pts[i + 2]) : 0.5];
   }
   return out;
 }
@@ -60,18 +57,11 @@ function polyline(pts: Float32Array | number[]): Path2D {
   return p;
 }
 
-export function buildPath(
-  s: Pick<Stroke, 'style' | 'width' | 'shape' | 'pressure'> & { pts: Float32Array | number[] },
-  complete = true,
-): Path2D {
+export function buildPath(s: Pick<Stroke, 'style' | 'width' | 'shape' | 'pressure'> & { pts: Float32Array | number[] }): Path2D {
   if (s.shape) return polyline(s.pts);
   const def = STYLES[s.style];
-  const outline = getStroke(toInput(s.pts, s.pressure), {
-    ...def.opts,
-    size: s.width,
-    simulatePressure: !s.pressure,
-    last: complete,
-  });
+  // `last: true` while drawing too: the live stroke is identical to the finished one
+  const outline = getStroke(toInput(s.pts, s.pressure), { ...def.opts, size: s.width, simulatePressure: false, last: true });
   return outlineToPath(outline);
 }
 

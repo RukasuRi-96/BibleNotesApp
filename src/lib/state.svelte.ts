@@ -202,4 +202,6 @@ export const bibleBridge: {
   goto?: (book: number, chapter: number, verse?: number, source?: string) => void;
   lookup?: (word: string) => void;
   openVerseItem?: (item: TextItem) => void;
+  /** copy the verses selected in the Bible panel; false if none are selected */
+  copySelectedVerses?: () => boolean;
 } = {};

@@ -10,6 +10,7 @@
 // coalesced to at most one redraw per display frame.
 
 import { buildPath, displayColor, drawPath, drawStroke, isDarkPage, PAGE_COLORS } from './render';
+import { InkFilter } from './smooth';
 import { contains, densify, distSqToSegment, intersects, itemBBox, pointInPolygon, segSegDistSq, union } from './geometry';
 import {
   computeBBox,
@@ -73,7 +74,24 @@ interface Snapshot {
 }
 
 type Gesture =
-  | { kind: 'draw'; id: number; pts: number[]; pred: number[]; style: PenStyle; color: string; width: number; pressure: boolean; touch: boolean }
+  | {
+      kind: 'draw';
+      id: number;
+      /** filtered points: x, y, pressure (page units) */
+      pts: number[];
+      filter: InkFilter;
+      /** timestamp of the last pen sample used (raw and normal move events carry the same samples) */
+      lastT: number;
+      /** device-pixel box of the ink drawn so far on the live layer */
+      box: BBox | null;
+      /** number of point values already included in `box` */
+      boxN: number;
+      style: PenStyle;
+      color: string;
+      width: number;
+      pressure: boolean;
+      touch: boolean;
+    }
   | { kind: 'shape'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'erase'; id: number; lx: number; ly: number; before: Snapshot; changed: boolean }
   | { kind: 'lasso'; id: number; poly: number[] }
@@ -121,6 +139,7 @@ export class InkEngine {
   private lastTap: { x: number; y: number } | null = null;
   private lastInsert: { id: string; at: number } | null = null;
   private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+  private lastInput = 0;
   private ro: ResizeObserver;
   private disposers: (() => void)[] = [];
   tool: ToolState;
@@ -145,6 +164,9 @@ export class InkEngine {
       this.disposers.push(() => viewport.removeEventListener(t, f as EventListener, o));
     };
     on('pointerdown', (e) => this.onDown(e));
+    // pointerrawupdate delivers pen samples as soon as they arrive (not once per frame);
+    // ink is drawn right away from them, which removes up to a frame of lag
+    if ('onpointerrawupdate' in window) on('pointerrawupdate' as 'pointermove', (e) => this.onRaw(e));
     on('pointermove', (e) => this.onMove(e));
     on('pointerup', (e) => this.onUp(e));
     on('pointercancel', (e) => this.onUp(e, true));
@@ -501,11 +523,16 @@ export class InkEngine {
       case 'highlighter': {
         const s = kind === 'pen' ? this.tool.pen : this.tool.highlighter;
         const pressure = e.pointerType === 'pen';
+        const filter = new InkFilter();
+        filter.next(p.x, p.y, pressure ? e.pressure || 0.5 : 0.5, e.timeStamp);
         this.gesture = {
           kind: 'draw',
           id: e.pointerId,
-          pred: [],
-          pts: [pp.x, pp.y, e.pressure || 0.5],
+          filter,
+          lastT: e.timeStamp,
+          box: null,
+          boxN: 0,
+          pts: [pp.x, pp.y, pressure ? e.pressure || 0.5 : 0.5],
           style: kind === 'highlighter' ? 'highlighter' : s.style,
           color: s.color,
           width: s.width,
@@ -588,26 +615,9 @@ export class InkEngine {
       return;
     }
     switch (g.kind) {
-      case 'draw': {
-        const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
-        for (const ce of evs.length ? evs : [e]) {
-          const q = this.screenToPage(...xy(this.local(ce)));
-          const n = g.pts.length;
-          const dx = q.x - g.pts[n - 3],
-            dy = q.y - g.pts[n - 2];
-          if (dx * dx + dy * dy < (0.35 / this.view.zoom) ** 2) continue;
-          g.pts.push(q.x, q.y, ce.pressure || 0.5);
-        }
-        // predicted points make the ink keep up with the pen tip (shown only while drawing)
-        g.pred = [];
-        const pred = typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : [];
-        for (const pe of pred.slice(0, 3)) {
-          const q = this.screenToPage(...xy(this.local(pe)));
-          g.pred.push(q.x, q.y, pe.pressure || g.pts[g.pts.length - 1]);
-        }
-        this.liveDirty = true;
-        break;
-      }
+      case 'draw':
+        if (this.addSamples(g, e)) this.drawLiveStroke(g);
+        return;
       case 'shape': {
         const q = this.screenToPage(p.x, p.y);
         g.x1 = q.x;
@@ -762,6 +772,66 @@ export class InkEngine {
 
   // ------------------------------------------------------------------ drawing
 
+  private onRaw(e: PointerEvent) {
+    const g = this.gesture;
+    if (g?.kind !== 'draw' || g.id !== e.pointerId) return;
+    if (e.pointerType === 'pen') this.penNear = performance.now();
+    if (this.addSamples(g, e)) this.drawLiveStroke(g);
+  }
+
+  /** add the new pen samples of an event; true if the stroke changed */
+  private addSamples(g: Extract<Gesture, { kind: 'draw' }>, e: PointerEvent): boolean {
+    this.lastInput = performance.now();
+    const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    let changed = false;
+    for (const ce of evs.length ? evs : [e]) {
+      if (ce.timeStamp <= g.lastT) continue; // already taken from a raw update
+      g.lastT = ce.timeStamp;
+      const l = this.local(ce);
+      const [fx, fy, fp] = g.filter.next(l.x, l.y, g.pressure ? ce.pressure || 0.5 : 0.5, ce.timeStamp);
+      const q = this.screenToPage(fx, fy);
+      const n = g.pts.length;
+      const dx = q.x - g.pts[n - 3],
+        dy = q.y - g.pts[n - 2];
+      if (dx * dx + dy * dy < (0.4 / this.view.zoom) ** 2) continue;
+      g.pts.push(q.x, q.y, fp);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * Draw the stroke in progress immediately (no waiting for the next frame), clearing only
+   * the area it covers. It is drawn exactly as the finished stroke will be, so nothing
+   * changes when the pen is lifted.
+   */
+  private drawLiveStroke(g: Extract<Gesture, { kind: 'draw' }>) {
+    const ctx = this.lctx;
+    const z = this.view.zoom * this.dpr;
+    const pad = (g.width * 2 + 4) * z;
+    const n = g.pts.length;
+    let box = g.box;
+    for (let i = box ? g.boxN : 0; i < n; i += 3) {
+      const x = (g.pts[i] - this.view.x) * z,
+        y = (g.pts[i + 1] - this.view.y) * z;
+      box = box
+        ? { x0: Math.min(box.x0, x - pad), y0: Math.min(box.y0, y - pad), x1: Math.max(box.x1, x + pad), y1: Math.max(box.y1, y + pad) }
+        : { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
+    }
+    g.box = box;
+    g.boxN = n;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (box) ctx.clearRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+    this.prepare(ctx);
+    const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: true, pts: g.pts });
+    drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, this.pageColor);
+  }
+
+  /** true while the user is writing or has just been – autosave waits for a pause */
+  get busy() {
+    return !!this.gesture || performance.now() - this.lastInput < 1200;
+  }
+
   private finishStroke(g: Extract<Gesture, { kind: 'draw' }>) {
     let pts = g.pts;
     if (pts.length === 3) pts = [pts[0], pts[1], pts[2], pts[0] + 0.2, pts[1] + 0.2, pts[2]]; // a dot
@@ -770,9 +840,13 @@ export class InkEngine {
       color: g.color,
       width: g.width,
       shape: false,
-      pressure: g.pressure,
+      // the stored values are the (filtered) pen pressure, or a constant 0.5 for mouse/finger
+      pressure: true,
       pts: new Float32Array(pts),
     });
+    // swap the live stroke for the committed one in the same frame (no flicker)
+    this.lctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (g.box) this.lctx.clearRect(g.box.x0, g.box.y0, g.box.x1 - g.box.x0, g.box.y1 - g.box.y0);
     const before = this.snap();
     const strokes = [...this.strokes, s];
     // draw just the new stroke on the static layer (no full redraw) unless it is a highlighter,
@@ -1362,9 +1436,9 @@ export class InkEngine {
     const g = this.gesture;
     const page = this.pageColor;
     if (g?.kind === 'draw') {
-      const pts = g.pred.length ? g.pts.concat(g.pred) : g.pts;
-      const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: g.pressure, pts }, false);
-      drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, page);
+      g.box = null;
+      this.drawLiveStroke(g);
+      this.prepare(ctx);
     } else if (g?.kind === 'shape') {
       for (const s of this.shapeStrokes(g)) drawStroke(ctx, s, page);
     } else if (g?.kind === 'lasso') {

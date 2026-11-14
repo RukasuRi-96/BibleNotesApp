@@ -8,7 +8,7 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 
 **Notes**
 - Pens with real pen pressure: ballpoint, fountain and pencil styles, any colour and size. Your pens are saved like a OneNote pen gallery.
-- Writes like OneNote: an even, smooth line with little lag. While the pen hovers you see a small dot in the pen's colour, not a cross.
+- Writes like OneNote. Ink is drawn the moment each pen sample arrives, not once per screen frame. Tiny pen jitter is filtered out without making the ink trail behind. The stroke never changes shape when you lift the pen. While the pen hovers you see a small dot in the pen's colour, not a cross.
 - Highlighters always sit *under* your ink.
 - Eraser: whole strokes or precise. The eraser on top of the Surface Pen just works.
 - Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.
@@ -18,17 +18,18 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Zoom with Ctrl+wheel, pinch or the zoom buttons. One finger scrolls and two fingers zoom. Palm rejection ignores your hand while the pen is near the screen.
 - Ruled, grid, dotted or plain paper in white, cream, dark grey or **black**. On dark or black paper your ink and typed text are shown bright, as in OneNote: black becomes white, dark blue becomes light blue, and so on.
 - Unlimited undo/redo and automatic saving. You never press Save.
-- A library of notes and folders in a sidebar.
+- **My notes**: a pop-out list of your earlier notes and folders. It stays out of the way while you write and closes when you pick a note or start writing.
 - **Export for OneNote:** copy the page as a picture (then Ctrl+V in OneNote), or save it as PDF or PNG. See below.
 
 **Bible (left side, or right if you prefer)**
-- The ⇄ button moves the Bible to the other side. Another button hides the notes so the Bible fills the window.
+- The ⇄ button moves the Bible to the other side (also in Settings → Layout).
 - Up to four panes, **side by side or stacked**, scrolling together.
 - Each pane can be a Bible version, a **dictionary / Strong's lexicon**, a **search / concordance** or a **commentary**.
 - Reads **MySword modules** (`.bbl.mybible`, `.dct.mybible`, `.cmt.mybible`), the free format of [mysword.info](https://mysword.info).
 - **Built-in MySword downloader** (📚 button): one tap installs NeÜ, NET, KJV with Strong's, Elberfelder, Luther and hundreds more.
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
-- Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation) or **Copy**. You can also drag verses into the note.
+- Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation), **Copy text** or **Copy all** (the text of every open version). You can also drag verses into the note.
+- **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
 - Inserted verse blocks can be **moved by dragging their reference bar**, even while the pen tool is selected. Drag the corner handle to make them wider. Tap the reference to jump back to that passage.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.

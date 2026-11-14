@@ -151,6 +151,37 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   const where = (await page.locator('.where').textContent()).trim();
   check('tapping the reference bar opens it in the Bible', where === 'Psalms 23', where);
 
+  // ---------------------------------------------------------- copy verses as text
+  await page.fill('input[aria-label="Go to reference"]', 'John 3:16-17');
+  await page.press('input[aria-label="Go to reference"]', 'Enter');
+  await page.waitForSelector('.selbar');
+  await page.click('.selbar button:has-text("Copy text")');
+  await page.waitForTimeout(300);
+  let clipText = await page.evaluate(() => navigator.clipboard.readText());
+  check('"Copy text" puts the verses on the clipboard', /^John 3:16–17 \(KJV\)\n16 For God so loved the world/.test(clipText) && /17 For God sent/.test(clipText), JSON.stringify(clipText.slice(0, 70)));
+  const html = await page.evaluate(async () => {
+    const it = (await navigator.clipboard.read())[0];
+    return it.types.includes('text/html') ? await (await it.getType('text/html')).text() : '';
+  });
+  check('formatted version for OneNote/Word is included', html.includes('<b>John 3:16–17 (KJV)</b>') && html.includes('<sup>16</sup>'));
+  await page.click('.selbar button:has-text("Copy all")');
+  await page.waitForTimeout(300);
+  clipText = await page.evaluate(() => navigator.clipboard.readText());
+  check('"Copy all" copies every open version', /\(KJV\)/.test(clipText) && /\(SCH51\)/.test(clipText) && /Denn Gott hat die Welt so geliebt/.test(clipText), JSON.stringify(clipText));
+  await page.evaluate(() => navigator.clipboard.writeText(''));
+  await page.locator('.pane >> nth=0 >> .v[data-v="16"]').click(); // deselect 16 -> only 17 stays selected
+  await page.mouse.click(vp.x + vp.width / 2, vp.y + 5); // focus away from inputs (pen tool: just a dot)
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+c');
+  await page.waitForTimeout(300);
+  clipText = await page.evaluate(() => navigator.clipboard.readText());
+  check('Ctrl+C copies the selected verses', /^John 3:17 \(KJV\)\nFor God sent not his Son/.test(clipText), JSON.stringify(clipText.slice(0, 50)));
+  await page.locator('.pane >> nth=0 >> .v[data-v="18"]').click({ button: 'right' });
+  await page.click('.wordmenu button:has-text("Copy verse 18 as text")');
+  await page.waitForTimeout(300);
+  clipText = await page.evaluate(() => navigator.clipboard.readText());
+  check('right-click → "Copy verse as text"', /^John 3:18 \(KJV\)\nHe that believeth on him/.test(clipText), JSON.stringify(clipText.slice(0, 40)));
+
   // ---------------------------------------------------------- export
   await page.click('button[title^="Export"]');
   await page.click('button:has-text("Copy page as picture")');

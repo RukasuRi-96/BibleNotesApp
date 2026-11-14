@@ -15,6 +15,7 @@
   import type { BookChapters, Verse } from '../types';
   import type { VerseMeta } from '../ink/model';
   import { errorText } from '../backend';
+  import { copyText } from '../clipboard';
 
   const B = prefs.bible;
 
@@ -243,17 +244,50 @@
     }
   }
 
-  async function copySelection() {
+  /** "John 3:16–17 (KJV)" + the verse text; several verses get their numbers */
+  function verseText(source: string, verses: number[], data: Verse[]) {
+    const info = sourceInfo(source);
+    const chosen = data.filter((d) => verses.includes(d.v));
+    const ref = `${formatVerseList(B.book, B.chapter, verses, lang)} (${info?.abbreviation ?? ''})`;
+    const one = chosen.length === 1;
+    const plain = chosen.map((d) => (one ? '' : `${d.v} `) + plainVerse(d.t, info?.rules ?? [])).join(' ');
+    const html =
+      `<p><b>${escapeHtml(ref)}</b><br>` +
+      chosen.map((d) => (one ? '' : `<sup>${d.v}</sup>`) + escapeHtml(plainVerse(d.t, info?.rules ?? []))).join(' ') +
+      '</p>';
+    return { plain: `${ref}\n${plain}`, html };
+  }
+
+  /** copy the selected verses as text – from the version they were selected in, or from every open version */
+  async function copySelection(all = false) {
     if (!selection) return;
+    const sel = selection;
+    const list = all ? [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))] : [sel.source];
     try {
-      const data = await getChapter(selection.source, B.book, B.chapter);
-      const { meta, text } = buildInsert(selection.source, selection.verses, data);
-      await navigator.clipboard.writeText(`${meta.ref} (${meta.version})\n${text}`);
-      toast('Copied');
+      const parts = [];
+      for (const s of list) parts.push(verseText(s, sel.verses, await getChapter(s, B.book, B.chapter)));
+      await copyText(parts.map((x) => x.plain).join('\n\n'), parts.map((x) => x.html).join(''));
+      toast(`Copied ${formatVerseList(B.book, B.chapter, sel.verses, lang)}${all ? ` in ${list.length} versions` : ''} – paste it anywhere with Ctrl+V`);
     } catch (e) {
       toast(`Could not copy: ${errorText(e)}`, 'error');
     }
   }
+
+  async function copyOneVerse(source: string, v: number) {
+    try {
+      const t = verseText(source, [v], await getChapter(source, B.book, B.chapter));
+      await copyText(t.plain, t.html);
+      toast(`Copied ${formatVerseList(B.book, B.chapter, [v], lang)}`);
+    } catch (e) {
+      toast(`Could not copy: ${errorText(e)}`, 'error');
+    }
+  }
+
+  bibleBridge.copySelectedVerses = () => {
+    if (!selection) return false;
+    void copySelection(false);
+    return true;
+  };
 
   function dragVerses(e: DragEvent, v: number, source: string) {
     const verses = selection && selection.source === source && selection.verses.includes(v) ? selection.verses : [v];
@@ -424,6 +458,7 @@
                 <button onclick={() => { showDictionary(s); wordMenu = null; }}>Strong’s {s}</button>
                 <button onclick={() => { concordance(s); wordMenu = null; }}>All verses with {s}</button>
               {/each}
+              <button onclick={() => { copyOneVerse(p.source, wordMenu!.verse); wordMenu = null; }}>Copy verse {wordMenu.verse} as text</button>
               <button onclick={() => { toggleVerse(wordMenu!.verse, p.source, false); wordMenu = null; }}>Select verse {wordMenu.verse}</button>
             </div>
           {/if}
@@ -461,7 +496,10 @@
       {#if B.panes.filter((p) => p.type === 'bible').length > 1}
         <button onclick={() => insertSelection(true)} title="Insert the verses from every open version"><Layers size={17} /> All versions</button>
       {/if}
-      <button onclick={copySelection} title="Copy"><Copy size={17} /></button>
+      <button onclick={() => copySelection(false)} title="Copy the verse text (Ctrl+C)"><Copy size={17} /> Copy text</button>
+      {#if B.panes.filter((p) => p.type === 'bible').length > 1}
+        <button onclick={() => copySelection(true)} title="Copy the verses from every open version"><Copy size={17} /> Copy all</button>
+      {/if}
       <button onclick={() => (selection = null)} title="Clear selection"><X size={17} /></button>
     </div>
   {/if}

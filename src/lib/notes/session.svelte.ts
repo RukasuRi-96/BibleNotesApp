@@ -57,7 +57,16 @@ export function markDirty() {
   if (!current.path) return;
   app.saveState = 'dirty';
   clearTimeout(timer);
-  timer = window.setTimeout(() => void save(), AUTOSAVE_MS);
+  timer = window.setTimeout(saveWhenIdle, AUTOSAVE_MS);
+}
+
+/** autosave never interrupts writing: it waits until the pen has rested for a moment */
+function saveWhenIdle() {
+  if (engine?.busy) {
+    timer = window.setTimeout(saveWhenIdle, 700);
+    return;
+  }
+  void save();
 }
 
 /** scroll position / zoom changed: remembered quietly, saved a little later or on close */
@@ -66,7 +75,7 @@ export function markViewDirty() {
   viewDirty = true;
   clearTimeout(viewTimer);
   viewTimer = window.setTimeout(() => {
-    if (viewDirty && app.saveState === 'saved') void save();
+    if (viewDirty && app.saveState === 'saved') saveWhenIdle();
   }, 5000);
 }
 
