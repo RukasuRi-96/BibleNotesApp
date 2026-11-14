@@ -12,7 +12,7 @@
   import { api, isTauri } from './lib/backend';
   import type { InkEngine, ToolState } from './lib/ink/engine';
   import type { PageBackground, PageColor, ViewState } from './lib/ink/model';
-  import { current, flushSave, markDirty, newNote, restoreSession } from './lib/notes/session.svelte';
+  import { current, flushSave, markViewDirty, newNote, restoreSession } from './lib/notes/session.svelte';
   import { loadModules } from './lib/bible/modules';
   import { setEsvAvailable } from './lib/bible/source';
 
@@ -170,6 +170,11 @@
       return;
     }
     if (editing || !engine) return;
+    if (ctrl && e.key === 'Home') {
+      e.preventDefault();
+      engine.scrollToTop();
+      return;
+    }
     const k = e.key.toLowerCase();
     if (ctrl && k === 'z' && !e.shiftKey) {
       e.preventDefault();
@@ -245,9 +250,9 @@
       <NoteView
         bind:this={noteView}
         {tool}
-        onView={(v: ViewState) => {
+        onView={(v: ViewState, byUser: boolean) => {
           zoom = v.zoom;
-          if (engine) markViewChange();
+          if (engine && byUser) markViewDirty();
         }}
         onHistory={(u, r) => {
           canUndo = u;
@@ -293,14 +298,7 @@
   {/each}
 </div>
 
-<script module lang="ts">
-  // remember the scroll position/zoom of a note without spamming saves
-  let viewTimer = 0;
-  function markViewChange() {
-    clearTimeout(viewTimer);
-    viewTimer = window.setTimeout(() => markDirty(), 4000);
-  }
-</script>
+
 
 <style>
   .app {

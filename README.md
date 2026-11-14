@@ -66,10 +66,10 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Change pen colour/size | Tap the selected pen again |
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
 | Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the corner handle to resize |
-| Type | Text tool (T), tap where you want to type |
+| Type | Text tool, then tap where you want to type – or simply start typing on the keyboard |
 | Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |
 | Undo / redo | Ctrl+Z / Ctrl+Y or the arrows at the top |
-| Shortcuts | P pen · H highlighter · E eraser · L lasso · T text · S shapes · Ctrl+N new note · Del delete selection |
+| Shortcuts | Ctrl+N new note · Ctrl+S save now · Ctrl+A select all · Del delete selection · Esc leave a text box · Ctrl+Home top of page |
 
 ## Where your files are
 

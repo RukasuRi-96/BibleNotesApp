@@ -57,7 +57,8 @@ export interface EngineCallbacks {
   onChange(): void;
   /** items array replaced – re-render the DOM layer */
   onItems(items: Item[]): void;
-  onView(view: ViewState): void;
+  /** `byUser` is false when the view changed because a note was loaded */
+  onView(view: ViewState, byUser: boolean): void;
   onSelection(sel: SelectionInfo | null): void;
   onHistory(canUndo: boolean, canRedo: boolean): void;
   /** ask the DOM layer to focus a text box for typing */
@@ -188,7 +189,7 @@ export class InkEngine {
     this.cb.onItems(this.items);
     this.cb.onSelection(null);
     this.cb.onHistory(false, false);
-    this.applyView();
+    this.applyView(false);
   }
 
   /** current document state (for saving) */
@@ -278,13 +279,13 @@ export class InkEngine {
     return { ...this.view };
   }
 
-  private applyView() {
+  private applyView(byUser = true) {
     const { x, y, zoom: z } = this.view;
     this.world.style.transform = `translate(${-x * z}px, ${-y * z}px) scale(${z})`;
     this.applyBackground();
     this.staticDirty = this.liveDirty = true;
     this.schedule();
-    this.cb.onView({ ...this.view });
+    this.cb.onView({ ...this.view }, byUser);
     this.emitSelection();
   }
 
@@ -315,7 +316,7 @@ export class InkEngine {
 
   private setView(v: ViewState) {
     const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.zoom));
-    this.view = { x: Math.max(-200, v.x), y: Math.max(-200, v.y), zoom };
+    this.view = { x: Math.max(-60, v.x), y: Math.max(-60, v.y), zoom };
     this.applyView();
   }
 
@@ -325,6 +326,11 @@ export class InkEngine {
     const px = this.view.x + sx / this.view.zoom;
     const py = this.view.y + sy / this.view.zoom;
     this.setView({ zoom: z, x: px - sx / z, y: py - sy / z });
+  }
+
+  /** back to the top-left of the page (Ctrl+Home) */
+  scrollToTop() {
+    this.setView({ ...this.view, x: 0, y: 0 });
   }
 
   zoomBy(f: number) {

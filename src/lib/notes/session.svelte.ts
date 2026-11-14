@@ -12,6 +12,8 @@ export const current = $state({ path: null as string | null, title: '', created:
 
 let engine: InkEngine | null = null;
 let timer = 0;
+let viewDirty = false;
+let viewTimer = 0;
 let saving: Promise<void> | null = null;
 let again = false;
 
@@ -58,8 +60,19 @@ export function markDirty() {
   timer = window.setTimeout(() => void save(), AUTOSAVE_MS);
 }
 
+/** scroll position / zoom changed: remembered quietly, saved a little later or on close */
+export function markViewDirty() {
+  if (!current.path) return;
+  viewDirty = true;
+  clearTimeout(viewTimer);
+  viewTimer = window.setTimeout(() => {
+    if (viewDirty && app.saveState === 'saved') void save();
+  }, 5000);
+}
+
 async function save(): Promise<void> {
   if (!engine || !current.path) return;
+  viewDirty = false;
   if (saving) {
     again = true;
     return saving;
@@ -94,7 +107,7 @@ async function save(): Promise<void> {
 export async function flushSave() {
   clearTimeout(timer);
   if (saving) await saving;
-  if (app.saveState === 'dirty' || app.saveState === 'error') await save();
+  if (app.saveState === 'dirty' || app.saveState === 'error' || viewDirty) await save();
 }
 
 // ------------------------------------------------------------------ opening / creating

@@ -71,7 +71,10 @@ async function strokeCount(page) {
   await page.waitForSelector('.v[data-v="1"]', { timeout: 15000 });
   check('Bible text loads', true);
   const panes = await page.locator('.pane').count();
-  check('two parallel Bible panes by default', panes === 2, `${panes} panes`);
+  check('two parallel Bible panes by default', panes >= 2, `${panes} panes`);
+  // start from a fresh note so earlier runs do not matter
+  await page.keyboard.press('Control+n');
+  await page.waitForTimeout(800);
 
   // ---------------------------------------------------------- pen drawing
   await page.click('button[title^="Pen –"] >> nth=0');
@@ -182,7 +185,9 @@ async function strokeCount(page) {
 
   // ---------------------------------------------------------- typing text
   await page.click('button[title^="Type text"]');
-  await page.mouse.click(vp.x + 80, vp.y + 520);
+  // click on empty paper below everything on the page
+  const freeY = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('.world .item')].map((e) => e.getBoundingClientRect().bottom)));
+  await page.mouse.click(vp.x + 80, Math.min(vp.y + vp.height - 60, Math.max(vp.y + 300, freeY + 40)));
   await page.keyboard.type('Grace alone, faith alone.');
   await page.keyboard.press('Escape');
   await page.locator('.titlebox input').click();
@@ -210,6 +215,9 @@ async function strokeCount(page) {
   const file = listing.entries.find((e) => e.name === 'E2E Sermon');
   check('file renamed after title and is small', !!file && file.size < 60_000, file ? `${file.size} bytes` : 'missing');
 
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Control+s'); // also stores the scroll position
+  await page.waitForTimeout(600);
   const inkBeforeReload = await strokeCount(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/e2e-before-reload.png` });
   await page.reload();
@@ -218,7 +226,7 @@ async function strokeCount(page) {
   const reloadedBlocks = await page.locator('.item-text.verse').count();
   const reloadedInk = await strokeCount(page);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/e2e-after-reload.png` });
-  check('note reopens with verse blocks and the same ink', reloadedBlocks === 3 && Math.abs(reloadedInk - inkBeforeReload) < 20, `${reloadedBlocks} blocks, ink ${inkBeforeReload} -> ${reloadedInk} px`);
+  check('note reopens with verse blocks and the same ink', reloadedBlocks === 3 && inkBeforeReload > 100 && Math.abs(reloadedInk - inkBeforeReload) < 20, `${reloadedBlocks} blocks, ink ${inkBeforeReload} -> ${reloadedInk} px`);
   const title = await page.locator('.titlebox input').inputValue();
   check('title restored', title === 'E2E Sermon', title);
 

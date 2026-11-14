@@ -10,7 +10,7 @@
 
   interface Props {
     tool: ToolState;
-    onView: (v: ViewState) => void;
+    onView: (v: ViewState, byUser: boolean) => void;
     onHistory: (canUndo: boolean, canRedo: boolean) => void;
     onReady: (e: InkEngine) => void;
     onTextFocus: (focused: boolean) => void;
@@ -42,7 +42,7 @@
         onItems: (it) => {
           items = it;
         },
-        onView: (v) => onView(v),
+        onView: (v, byUser) => onView(v, byUser),
         onSelection: (s) => (selection = s),
         onHistory: (u, r) => onHistory(u, r),
         focusText: (id, atEnd) => void focusText(id, atEnd),
