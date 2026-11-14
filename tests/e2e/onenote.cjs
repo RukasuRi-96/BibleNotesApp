@@ -47,13 +47,23 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   notes = await box(page, '.notescol');
   check('Bible can move to the right', bible.x > notes.x);
   await page.click('button[title="Move the Bible to the left side"]');
-  await page.click('button[title^="Hide the notes"]');
-  const hidden = await page.locator('.notescol.hidden').count();
-  bible = await box(page, '.biblewrap');
-  check('notes column can be hidden – Bible fills the window', hidden === 1 && bible.width > 1400, `bible width ${bible.width}`);
-  await page.click('button[title="Show the notes again"]');
-  notes = await box(page, '.notescol');
-  check('notes come back', notes && notes.width > 500);
+
+  // the list of earlier notes is hidden while writing and pops out on demand
+  check('earlier notes are hidden by default', (await page.locator('.sidebar').count()) === 0);
+  await page.click('[data-notes-toggle]');
+  await page.waitForSelector('.drawer .sidebar');
+  const rows = await page.locator('.drawer .sidebar .row').count();
+  check('"My notes" shows the list of earlier notes', rows >= 1, `${rows} notes`);
+  const vpx = await box(page, '.viewport');
+  await pen(cdp, [[vpx.x + vpx.width - 200, vpx.y + 300], [vpx.x + vpx.width - 150, vpx.y + 310]]);
+  check('starting to write puts the list away', (await page.locator('.sidebar').count()) === 0);
+  await page.keyboard.press('Control+z');
+  await page.click('[data-notes-toggle]');
+  await page.locator('.drawer .sidebar .row .main').first().click();
+  await page.waitForTimeout(300);
+  check('picking a note closes the list', (await page.locator('.sidebar').count()) === 0);
+  await page.keyboard.press('Control+n');
+  await page.waitForTimeout(700);
 
   // ---------------------------------------------------------- pen dot cursor
   await page.click('button[title^="Pen –"] >> nth=1'); // blue pen

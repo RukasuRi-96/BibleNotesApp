@@ -128,7 +128,6 @@
             <option value="right">Right side</option>
           </select>
         </label>
-        <label class="row"><input type="checkbox" bind:checked={prefs.notesOpen} /> Show the notes column</label>
       </section>
 
       <section>

@@ -248,6 +248,7 @@ async function strokeCount(page) {
   // new note
   await page.keyboard.press('Control+n');
   await page.waitForTimeout(800);
+  await page.click('[data-notes-toggle]');
   const items = await page.locator('.sidebar .row').count();
   check('Ctrl+N creates a new note', items >= 2, `${items} rows in library`);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/e2e-3-new.png` });

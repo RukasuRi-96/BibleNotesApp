@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PanelLeft, Undo2, Redo2, BookOpen, Settings, Library, FileText, Share, ClipboardCopy, FileDown, ImageDown } from '@lucide/svelte';
+  import { FolderOpen, Undo2, Redo2, BookOpen, Settings, Library, FileText, Share, ClipboardCopy, FileDown, ImageDown } from '@lucide/svelte';
   import { app, prefs } from '../state.svelte';
   import { current, renameCurrent } from '../notes/session.svelte';
   import type { PageBackground, PageColor } from '../ink/model';
@@ -56,8 +56,14 @@
 <svelte:window onpointerdown={onWindowDown} />
 
 <div class="appbar no-ink">
-  <button class:on={prefs.sidebarOpen} title="Notes library" onclick={() => (prefs.sidebarOpen = !prefs.sidebarOpen)}>
-    <PanelLeft size={20} />
+  <button
+    class="mynotes"
+    class:on={prefs.sidebarOpen}
+    data-notes-toggle
+    title="Show my earlier notes"
+    onclick={() => (prefs.sidebarOpen = !prefs.sidebarOpen)}
+  >
+    <FolderOpen size={19} /> My notes
   </button>
   <div class="titlebox">
     <input
@@ -169,6 +175,12 @@
   button.on {
     background: var(--active);
     color: var(--accent-strong);
+  }
+  .mynotes {
+    gap: 6px;
+    padding: 0 10px;
+    font-size: 13px;
+    font-weight: 600;
   }
   .titlebox {
     flex: 1;

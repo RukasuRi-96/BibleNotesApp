@@ -1,8 +1,7 @@
 <script lang="ts">
   import {
     ChevronLeft, ChevronRight, Columns2, Rows2, Plus, X, Link, Unlink, AArrowDown, AArrowUp, Hash, NotebookPen, Copy,
-    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote, ArrowLeftRight, PanelRightClose, PanelLeftClose,
-    PanelRightOpen, PanelLeftOpen,
+    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote, ArrowLeftRight,
   } from '@lucide/svelte';
   import BibleText, { type WordMenu } from './BibleText.svelte';
   import DictPane from './DictPane.svelte';
@@ -331,16 +330,6 @@
       >
         <ArrowLeftRight size={18} />
       </button>
-      {#if prefs.notesOpen}
-        <button title="Hide the notes – read the Bible full width" onclick={() => (prefs.notesOpen = false)}>
-          {#if prefs.biblePosition === 'left'}<PanelRightClose size={18} />{:else}<PanelLeftClose size={18} />{/if}
-        </button>
-      {:else}
-        <button class="shownotes" title="Show the notes again" onclick={() => (prefs.notesOpen = true)}>
-          {#if prefs.biblePosition === 'left'}<PanelRightOpen size={18} />{:else}<PanelLeftOpen size={18} />{/if}
-          Notes
-        </button>
-      {/if}
       <div class="anchor">
         <button data-viewmenu title="Display options" onclick={() => (viewMenu = !viewMenu)}><SlidersHorizontal size={18} /></button>
         {#if viewMenu}
@@ -549,11 +538,7 @@
   .spacer {
     flex: 1;
   }
-  .shownotes {
-    background: var(--accent) !important;
-    color: #fff !important;
-    padding: 0 10px !important;
-  }
+
   .menu {
     position: absolute;
     top: 42px;

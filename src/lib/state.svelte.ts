@@ -31,12 +31,12 @@ export interface OnlineVersion {
 
 export interface Prefs {
   theme: 'system' | 'light' | 'dark';
+  /** the pop-out list of earlier notes */
   sidebarOpen: boolean;
+  prefsVersion: number;
   bibleOpen: boolean;
   /** which side of the window the Bible is on */
   biblePosition: 'left' | 'right';
-  /** notes column visible (hide it to read the Bible full-width) */
-  notesOpen: boolean;
   bibleWidth: number;
   pens: PenPreset[];
   activePen: number;
@@ -71,10 +71,10 @@ export interface Prefs {
 
 const DEFAULTS: Prefs = {
   theme: 'system',
-  sidebarOpen: true,
+  sidebarOpen: false,
+  prefsVersion: 2,
   bibleOpen: true,
   biblePosition: 'left',
-  notesOpen: true,
   bibleWidth: 520,
   pens: [
     { style: 'ballpoint', color: '#1b1b1b', width: 2.2 },
@@ -128,7 +128,14 @@ function load(): Prefs {
     const raw = localStorage.getItem(KEY);
     if (!raw) return structuredClone(DEFAULTS);
     const p = JSON.parse(raw);
-    return { ...structuredClone(DEFAULTS), ...p, bible: { ...DEFAULTS.bible, ...(p.bible ?? {}) } };
+    const merged: Prefs = { ...structuredClone(DEFAULTS), ...p, bible: { ...DEFAULTS.bible, ...(p.bible ?? {}) } };
+    if ((p.prefsVersion ?? 1) < 2) {
+      // v2: the notes list is a pop-out that starts hidden
+      merged.sidebarOpen = false;
+      merged.prefsVersion = 2;
+    }
+    delete (merged as unknown as Record<string, unknown>).notesOpen;
+    return merged;
   } catch {
     return structuredClone(DEFAULTS);
   }

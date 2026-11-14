@@ -257,22 +257,18 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="app" class:portrait class:bible-right={prefs.biblePosition === 'right'}>
-  {#if prefs.bibleOpen || !prefs.notesOpen}
-    <div
-      class="biblewrap"
-      class:full={!prefs.notesOpen}
-      style={!prefs.notesOpen ? '' : portrait ? `height:${Math.min(prefs.bibleWidth, 700)}px` : `width:${prefs.bibleWidth}px`}
-    >
+  {#if prefs.bibleOpen}
+    <div class="biblewrap" style={portrait ? `height:${Math.min(prefs.bibleWidth, 700)}px` : `width:${prefs.bibleWidth}px`}>
       <BiblePanel />
     </div>
-    {#if prefs.notesOpen}
-      <div class="splitter" role="separator" aria-orientation={portrait ? 'horizontal' : 'vertical'} onpointerdown={startSplit}></div>
-    {/if}
+    <div class="splitter" role="separator" aria-orientation={portrait ? 'horizontal' : 'vertical'} onpointerdown={startSplit}></div>
   {/if}
-  <!-- the notes stay mounted when hidden, so nothing is lost -->
-  <div class="notescol" class:hidden={!prefs.notesOpen}>
-    {#if prefs.sidebarOpen && !portrait}
-      <Sidebar />
+  <div class="notescol">
+    {#if prefs.sidebarOpen}
+      <!-- the list of earlier notes pops out over the page and closes again when you pick one or start writing -->
+      <div class="drawer">
+        <Sidebar />
+      </div>
     {/if}
     <main class="notes">
       <AppBar
@@ -357,8 +353,17 @@
     min-height: 0;
     display: flex;
   }
-  .notescol.hidden {
-    display: none;
+  .notescol {
+    position: relative;
+  }
+  .drawer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 50;
+    display: flex;
+    box-shadow: 8px 0 24px rgba(0, 0, 0, 0.18);
   }
   .notes {
     flex: 1;
@@ -426,9 +431,6 @@
     min-height: 0;
   }
   .biblewrap > :global(*) {
-    flex: 1;
-  }
-  .biblewrap.full {
     flex: 1;
   }
   .toasts {

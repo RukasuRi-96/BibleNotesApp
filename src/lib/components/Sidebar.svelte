@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FilePlus2, FolderPlus, Folder, FolderOpen, FileText, MoreHorizontal, ChevronRight, ChevronDown, Search, ExternalLink } from '@lucide/svelte';
+  import { FilePlus2, FolderPlus, Folder, FolderOpen, FileText, MoreHorizontal, ChevronRight, ChevronDown, Search, ExternalLink, X } from '@lucide/svelte';
   import { library, current, openNote, newNote, createFolder, renamePath, deletePath, folderOf } from '../notes/session.svelte';
   import { prefs } from '../state.svelte';
   import { api, isTauri } from '../backend';
@@ -71,8 +71,25 @@
     el.select();
   }
 
+  function close() {
+    prefs.sidebarOpen = false;
+  }
+
+  async function open(path: string) {
+    await openNote(path);
+    close();
+  }
+
+  async function create(folder: string) {
+    await newNote(folder);
+    close();
+  }
+
   function onWindowDown(e: PointerEvent) {
-    if (menuFor && !(e.target as HTMLElement).closest('.rowmenu, .more')) menuFor = null;
+    const t = e.target as HTMLElement;
+    if (menuFor && !t.closest('.rowmenu, .more')) menuFor = null;
+    // tapping the page (or starting to write) puts the list away
+    if (!t.closest('.sidebar, [data-notes-toggle]')) close();
   }
 </script>
 
@@ -80,9 +97,10 @@
 
 <aside class="sidebar no-ink">
   <header>
-    <h2>Notes</h2>
-    <button title="New note" onclick={() => newNote(prefs.currentFolder)}><FilePlus2 size={19} /></button>
+    <h2>My notes</h2>
+    <button title="New note" onclick={() => create(prefs.currentFolder)}><FilePlus2 size={19} /></button>
     <button title="New folder" onclick={() => startNewFolder('')}><FolderPlus size={19} /></button>
+    <button title="Close" onclick={close}><X size={19} /></button>
   </header>
   <label class="search">
     <Search size={15} />
@@ -137,7 +155,7 @@
             <span class="name">{e.name}</span>
           </button>
         {:else}
-          <button class="main" onclick={() => openNote(e.path)} ondblclick={() => startRename(e)} title={e.path}>
+          <button class="main" onclick={() => open(e.path)} ondblclick={() => startRename(e)} title={e.path}>
             <FileText size={16} />
             <span class="name">{e.name}</span>
             <span class="date">{fmtDate(e.modified)}</span>
@@ -147,7 +165,7 @@
         {#if menuFor === e.path}
           <div class="rowmenu">
             {#if e.isDir}
-              <button onclick={() => { menuFor = null; newNote(e.path); }}>New note here</button>
+              <button onclick={() => { menuFor = null; create(e.path); }}>New note here</button>
               <button onclick={() => startNewFolder(e.path)}>New folder inside</button>
             {/if}
             <button onclick={() => startRename(e)}>Rename</button>
