@@ -1,0 +1,91 @@
+:root {
+  --ui-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --scripture-font: 'Cambria', 'Georgia', 'Noto Serif', 'Times New Roman', serif;
+  --accent: #3b5bdb;
+  --accent-strong: #2c46b5;
+  --text: #1f2328;
+  --muted: #69707a;
+  --panel: #ffffff;
+  --panel-2: #f6f7f9;
+  --input: #f1f3f5;
+  --border: #e1e4e8;
+  --hover: rgba(30, 50, 90, 0.07);
+  --active: #e7ecff;
+  --danger: #d0342c;
+  --ok: #2e7d32;
+  --shadow: 0 6px 24px rgba(20, 30, 50, 0.16);
+  --verse-sel: #dfe7ff;
+  --verse-flash: #ffe9a8;
+  --search-mark: #fff1a8;
+  --red-letter: #c0262d;
+  --strong: #7a4bd1;
+  --toast: #2b2f36;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --accent: #6d8cff;
+  --accent-strong: #9db1ff;
+  --text: #e6e8eb;
+  --muted: #9aa2ad;
+  --panel: #1e2126;
+  --panel-2: #181a1e;
+  --input: #2a2e35;
+  --border: #30353d;
+  --hover: rgba(255, 255, 255, 0.07);
+  --active: #263257;
+  --danger: #ff6b6b;
+  --ok: #6fcf75;
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  --verse-sel: #2b3a66;
+  --verse-flash: #5b4a14;
+  --search-mark: #5c5114;
+  --red-letter: #ff7a7a;
+  --strong: #b799ff;
+  --toast: #3a3f47;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior: none;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* thin, unobtrusive scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.45) transparent;
+}
+
+/* Keep animations short and rare – they cost battery. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

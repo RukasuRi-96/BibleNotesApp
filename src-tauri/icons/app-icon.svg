@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b5bdb"/>
+      <stop offset="1" stop-color="#253a99"/>
+    </linearGradient>
+  </defs>
+  <rect x="48" y="48" width="928" height="928" rx="200" fill="url(#bg)"/>
+  <!-- open book -->
+  <path d="M512 300 C430 250 300 240 200 262 L200 744 C300 722 430 732 512 782 Z" fill="#ffffff"/>
+  <path d="M512 300 C594 250 724 240 824 262 L824 744 C724 722 594 732 512 782 Z" fill="#e8ecff"/>
+  <path d="M512 300 L512 782" stroke="#253a99" stroke-width="10"/>
+  <!-- handwriting lines on the left page -->
+  <path d="M262 380 C300 360 330 400 370 380 S440 370 460 384" fill="none" stroke="#3b5bdb" stroke-width="22" stroke-linecap="round"/>
+  <path d="M262 460 C300 440 330 480 370 460 S420 452 440 462" fill="none" stroke="#3b5bdb" stroke-width="22" stroke-linecap="round"/>
+  <path d="M262 540 C300 522 340 556 400 538" fill="none" stroke="#3b5bdb" stroke-width="22" stroke-linecap="round"/>
+  <!-- printed lines on the right page -->
+  <rect x="566" y="366" width="200" height="22" rx="11" fill="#9aa8e6"/>
+  <rect x="566" y="446" width="200" height="22" rx="11" fill="#9aa8e6"/>
+  <rect x="566" y="526" width="150" height="22" rx="11" fill="#9aa8e6"/>
+  <!-- pen -->
+  <g transform="rotate(-42 700 690)">
+    <rect x="610" y="660" width="300" height="64" rx="18" fill="#f5b700"/>
+    <rect x="850" y="660" width="60" height="64" rx="14" fill="#d18f00"/>
+    <path d="M610 660 L540 692 L610 724 Z" fill="#ffe7a3"/>
+    <path d="M556 685 L540 692 L556 699 Z" fill="#253a99"/>
+  </g>
+</svg>

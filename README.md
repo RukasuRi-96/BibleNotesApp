@@ -1,0 +1,129 @@
+# Bible Notes
+
+A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x64). You write with the Surface Pen on an endless note page, like OneNote, while a Bible panel on the side shows several translations in parallel, a Strong's dictionary and a concordance. A verse goes into your notes with one tap, or you can drag it there.
+
+![Bible Notes – handwritten notes next to KJV and NeÜ in parallel](docs/screenshot.png)
+
+## Features
+
+**Notes (left side)**
+- Pens with real pen pressure: ballpoint, fountain and pencil styles, any colour and size. Your pens are saved like a OneNote pen gallery.
+- Highlighters always sit *under* your ink.
+- Eraser: whole strokes or precise. The eraser on top of the Surface Pen just works.
+- Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.
+- Lasso selection: move, resize, recolour, copy, cut, duplicate and delete.
+- Typed text boxes with bold, italic, underline, lists, colours and highlighting.
+- Pictures: insert, paste or drag-and-drop. Large photos are shrunk automatically.
+- Zoom with Ctrl+wheel, pinch or the zoom buttons. One finger scrolls and two fingers zoom. Palm rejection ignores your hand while the pen is near the screen.
+- Ruled, grid, dotted or plain paper in white, cream or dark.
+- Unlimited undo/redo and automatic saving. You never press Save.
+- A library of notes and folders in the left sidebar.
+
+**Bible (right side)**
+- Up to four panes, **side by side or stacked**, scrolling together.
+- Each pane can be a Bible version, a **dictionary / Strong's lexicon**, a **search / concordance** or a **commentary**.
+- Reads **MySword modules** (`.bbl.mybible`, `.dct.mybible`, `.cmt.mybible`), the free format of [mysword.info](https://mysword.info).
+- **Built-in MySword downloader** (📚 button): one tap installs NeÜ, NET, KJV with Strong's, Elberfelder, Luther and hundreds more.
+- Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
+- Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation) or **Copy**. You can also drag verses into the note.
+- Inserted verse blocks keep their reference: tap it to jump back to that passage.
+- Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
+- Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
+- Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
+- Go to a passage by typing `John 3:16`, `jn 3 16`, `1. Mose 1,1` or `Röm 8,28`. Book names can be shown in English or German.
+- **ESV** online with your free key from api.esv.org.
+- **YouVersion (bible.com)** versions online with a YouVersion Platform app key. Example: *Hoffnung für alle*, if YouVersion licenses it to your key.
+
+**Light on the Surface**
+- Built with [Tauri](https://tauri.app): it uses Windows' own WebView2 and a small Rust core instead of a bundled browser. The installer is about 10 MB, and the app uses much less memory than Electron apps.
+- No animations or background polling. The screen is only redrawn while you draw, scroll or type.
+- Bible modules are read straight from disk (SQLite) instead of being loaded into memory.
+
+## Install (Windows)
+
+1. Open the repository on GitHub → **Actions** → the latest successful **Build** run → download **BibleNotes-windows-x64**. For a tagged version, use **Releases** instead.
+2. Unzip it and run `Bible Notes_0.1.0_x64-setup.exe`. It installs for your user only, with no admin rights needed.
+3. The app is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*. Choose **More info → Run anyway**.
+
+On first start, open **📚 Modules → Download from MySword** and install the versions you want. Do this at home, because after downloading everything works offline.
+
+### Getting the versions you asked about
+
+| Version | How |
+|---|---|
+| KJV | Included. *KJV with Strong's numbers* (needed for the concordance) is one tap in Modules → Recommended |
+| Schlachter 1951 | Included (also in MySword) |
+| NeÜ bibel.heute | Modules → Recommended → *Neue evangelistische Übersetzung* |
+| NET | Modules → Recommended → *New English Translation* |
+| ESV | Copyrighted, cannot be bundled. Create a free key at **api.esv.org**, then Settings → Online Bibles → ESV. Needs internet |
+| Hoffnung für alle | Copyrighted (Biblica). Register at **platform.youversion.com** for an app key, enter it in Settings → Online Bibles → YouVersion, then *Find versions* with language `de`. It appears there only if YouVersion has licensed it for your key. Needs internet |
+
+## Using the pen
+
+| Action | How |
+|---|---|
+| Write | Choose a pen in the toolbar and write |
+| Change pen colour/size | Tap the selected pen again |
+| Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
+| Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the corner handle to resize |
+| Type | Text tool (T), tap where you want to type |
+| Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |
+| Undo / redo | Ctrl+Z / Ctrl+Y or the arrows at the top |
+| Shortcuts | P pen · H highlighter · E eraser · L lasso · T text · S shapes · Ctrl+N new note · Del delete selection |
+
+## Where your files are
+
+- Notes: `Documents\Bible Notes\Notes\*.bnote`. You can change this in Settings, for example to a OneDrive folder for backup and sync.
+- Bible modules: `Documents\Bible Notes\Modules`. You can also copy MySword files there yourself.
+- Deleted notes go to a `.trash` folder inside the notes folder.
+
+A `.bnote` file is a small ZIP containing `note.json` (text, verses, layout), `ink.bin` (compact binary pen strokes) and any pictures. A full page of handwriting is usually only a few kilobytes. See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). The format is designed so a future Android version can read and write the same files.
+
+## Development
+
+Requirements: Node 22+, Rust (stable) and, on Windows, the WebView2 runtime (part of Windows 11).
+
+```bash
+npm install
+npm run tauri dev       # run the desktop app with hot reload
+npm run tauri build     # build installers into target/release/bundle
+```
+
+Project layout:
+
+```
+src/                    Svelte 5 + TypeScript UI
+  lib/ink/              pen engine: input, rendering, tools, undo
+  lib/notes/            .bnote format, autosave, library
+  lib/bible/            book names & references, MySword markup, online sources
+  lib/components/       UI components
+crates/core/            Rust: MySword reader, search/concordance, notes library, HTTP
+crates/devserver/       the same core over HTTP, so the UI can be tested in any browser
+src-tauri/              Tauri desktop shell
+tools/build_modules.py  builds the bundled Bible modules
+tests/unit, tests/e2e   unit tests and browser tests with simulated pen input
+```
+
+Tests:
+
+```bash
+npm run check && npm test && npm run test:rust
+npm run build && cargo run -p biblenotes-devserver -- --data /tmp/bn --port 1499 --static dist
+npm run e2e             # in a second terminal; needs Playwright + Chromium
+```
+
+The e2e tests expect *KJV with Strong's numbers* to be installed in the dev data folder, so the concordance checks have data. Install it with the in-app downloader first.
+
+CI (`.github/workflows/build.yml`) runs all tests and builds the Windows installer on every push.
+
+### Ideas for later
+- Sync with an Android version. Tauri 2 also targets Android, and `crates/core` plus the `.bnote` format can be reused as they are.
+- Export a note as PDF, handwriting-to-text, verse highlights inside the Bible panel.
+
+## Licences of included texts
+- King James Version: public domain.
+- Berean Standard Bible: dedicated to the public domain (CC0).
+- Schlachter 1951: free for non-commercial use.
+- Strong's dictionaries (OpenScriptures): public domain.
+
+Modules downloaded from MySword belong to their publishers. Each module's ⓘ button shows its copyright notice.

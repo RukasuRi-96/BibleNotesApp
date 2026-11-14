@@ -1,0 +1,11 @@
+[package]
+name = "biblenotes-devserver"
+description = "HTTP server exposing the Bible Notes core API, for UI development and automated tests in a normal browser"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+biblenotes-core = { path = "../core" }
+serde_json.workspace = true
+tiny_http = "0.12"

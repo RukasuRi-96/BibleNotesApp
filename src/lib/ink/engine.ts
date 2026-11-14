@@ -1,0 +1,1339 @@
+// The note canvas engine: pen input, rendering, tools, selection, zoom and undo.
+//
+// Layers inside the viewport element (bottom to top):
+//   background pattern (CSS on the viewport)
+//   world  – DOM layer with text boxes, verse blocks and pictures (rendered by Svelte)
+//   static – canvas with all committed ink (redrawn only when something changes)
+//   live   – canvas for the stroke being drawn, previews, eraser cursor, selection
+//
+// Battery: nothing is animated or polled. Work happens only in response to input,
+// coalesced to at most one redraw per display frame.
+
+import { buildPath, drawPath, drawStroke } from './render';
+import { contains, densify, distSqToSegment, intersects, itemBBox, pointInPolygon, segSegDistSq, union } from './geometry';
+import {
+  computeBBox,
+  makeStroke,
+  newId,
+  type BBox,
+  type Item,
+  type NoteDoc,
+  type PenStyle,
+  type Stroke,
+  type TextItem,
+  type ViewState,
+} from './model';
+
+export type ToolKind = 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'text' | 'shape' | 'pan';
+export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
+
+export interface PenSettings {
+  style: PenStyle;
+  color: string;
+  width: number;
+}
+
+export interface ToolState {
+  kind: ToolKind;
+  pen: PenSettings;
+  highlighter: PenSettings;
+  shape: ShapeKind;
+  eraserMode: 'stroke' | 'point';
+  eraserSize: number;
+  fingerDraws: boolean;
+  barrelButton: 'lasso' | 'eraser' | 'none';
+}
+
+export interface SelectionInfo {
+  /** screen rect relative to the viewport */
+  rect: { left: number; top: number; width: number; height: number };
+  strokes: number;
+  items: number;
+  textItem?: TextItem;
+}
+
+export interface EngineCallbacks {
+  /** document content changed (strokes or items) – used for autosave */
+  onChange(): void;
+  /** items array replaced – re-render the DOM layer */
+  onItems(items: Item[]): void;
+  onView(view: ViewState): void;
+  onSelection(sel: SelectionInfo | null): void;
+  onHistory(canUndo: boolean, canRedo: boolean): void;
+  /** ask the DOM layer to focus a text box for typing */
+  focusText(id: string, atEnd?: boolean): void;
+  /** user tapped the reference header of a verse block (or chose "open in Bible") */
+  openVerse?(item: TextItem): void;
+}
+
+interface Snapshot {
+  strokes: Stroke[];
+  items: Item[];
+}
+
+type Gesture =
+  | { kind: 'draw'; id: number; pts: number[]; style: PenStyle; color: string; width: number; pressure: boolean; touch: boolean }
+  | { kind: 'shape'; id: number; x0: number; y0: number; x1: number; y1: number }
+  | { kind: 'erase'; id: number; lx: number; ly: number; before: Snapshot; changed: boolean }
+  | { kind: 'lasso'; id: number; poly: number[] }
+  | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean }
+  | { kind: 'scale'; id: number; ax: number; ay: number; bx: number; by: number; f: number }
+  | { kind: 'pan'; id: number; sx: number; sy: number; vx: number; vy: number }
+  | null;
+
+interface Selection {
+  strokes: Set<number>;
+  items: Set<string>;
+  bbox: BBox;
+}
+
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4;
+const HANDLE = 14; // screen px
+
+let clipboard: { strokes: Stroke[]; items: Item[] } | null = null;
+
+export class InkEngine {
+  private doc!: NoteDoc;
+  private strokes: Stroke[] = [];
+  private items: Item[] = [];
+  private view: ViewState = { x: 0, y: 0, zoom: 1 };
+  private dpr = 1;
+  private w = 0;
+  private h = 0;
+  private sctx: CanvasRenderingContext2D;
+  private lctx: CanvasRenderingContext2D;
+  private undoStack: { before: Snapshot; after: Snapshot }[] = [];
+  private redoStack: { before: Snapshot; after: Snapshot }[] = [];
+  private gesture: Gesture = null;
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinch: { dist: number; cx: number; cy: number; zoom: number; px: number; py: number } | null = null;
+  private penNear = 0; // timestamp of last pen activity (palm rejection)
+  private sel: Selection | null = null;
+  private staticDirty = true;
+  private liveDirty = true;
+  private raf = 0;
+  private hover: { x: number; y: number } | null = null;
+  private spaceDown = false;
+  private textEditBefore: { id: string; before: Snapshot } | null = null;
+  private lastTap: { x: number; y: number } | null = null;
+  private lastInsert: { id: string; at: number } | null = null;
+  private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
+  private ro: ResizeObserver;
+  private disposers: (() => void)[] = [];
+  tool: ToolState;
+
+  constructor(
+    private viewport: HTMLElement,
+    private staticCanvas: HTMLCanvasElement,
+    private liveCanvas: HTMLCanvasElement,
+    private world: HTMLElement,
+    private cb: EngineCallbacks,
+    tool: ToolState,
+  ) {
+    this.tool = tool;
+    this.sctx = staticCanvas.getContext('2d', { alpha: true })!;
+    // low-latency canvas for the stroke in progress
+    this.lctx = (liveCanvas.getContext('2d', { alpha: true, desynchronized: true } as CanvasRenderingContext2DSettings) ??
+      liveCanvas.getContext('2d'))!;
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(viewport);
+    const on = <K extends keyof HTMLElementEventMap>(t: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
+      viewport.addEventListener(t, f as EventListener, o);
+      this.disposers.push(() => viewport.removeEventListener(t, f as EventListener, o));
+    };
+    on('pointerdown', (e) => this.onDown(e));
+    on('pointermove', (e) => this.onMove(e));
+    on('pointerup', (e) => this.onUp(e));
+    on('pointercancel', (e) => this.onUp(e, true));
+    on('pointerleave', () => {
+      this.hover = null;
+      this.liveDirty = true;
+      this.schedule();
+    });
+    on('wheel', (e) => this.onWheel(e), { passive: false });
+    on('dblclick', (e) => this.onDblClick(e));
+    on('contextmenu', (e) => e.preventDefault());
+    const kd = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !isEditable(e.target)) this.spaceDown = true;
+    };
+    const ku = (e: KeyboardEvent) => {
+      if (e.code === 'Space') this.spaceDown = false;
+    };
+    window.addEventListener('keydown', kd);
+    window.addEventListener('keyup', ku);
+    this.disposers.push(() => window.removeEventListener('keydown', kd), () => window.removeEventListener('keyup', ku));
+    this.resize();
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    for (const d of this.disposers) d();
+  }
+
+  // ------------------------------------------------------------------ document
+
+  load(doc: NoteDoc) {
+    this.commitTextEdit();
+    this.doc = doc;
+    this.strokes = doc.strokes;
+    this.items = doc.items;
+    this.view = { ...doc.view };
+    this.undoStack = [];
+    this.redoStack = [];
+    this.sel = null;
+    this.gesture = null;
+    this.lastTap = null;
+    this.cb.onItems(this.items);
+    this.cb.onSelection(null);
+    this.cb.onHistory(false, false);
+    this.applyView();
+  }
+
+  /** current document state (for saving) */
+  snapshotDoc(): NoteDoc {
+    this.syncTextFromDom();
+    return { ...this.doc, strokes: this.strokes, items: this.items, view: { ...this.view } };
+  }
+
+  get pageColor() {
+    return this.doc?.pageColor ?? 'white';
+  }
+
+  setPageStyle(background: NoteDoc['background'], pageColor: NoteDoc['pageColor']) {
+    this.doc.background = background;
+    this.doc.pageColor = pageColor;
+    this.applyView();
+    this.cb.onChange();
+  }
+
+  private snap(): Snapshot {
+    return { strokes: this.strokes, items: this.items };
+  }
+
+  private restore(s: Snapshot) {
+    const itemsChanged = s.items !== this.items;
+    this.strokes = s.strokes;
+    this.items = s.items;
+    if (itemsChanged) this.cb.onItems(this.items);
+    this.staticDirty = true;
+    this.schedule();
+  }
+
+  /** record an undoable change */
+  private commit(before: Snapshot, after: Snapshot) {
+    if (before.strokes === after.strokes && before.items === after.items) return;
+    this.undoStack.push({ before, after });
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack = [];
+    this.restore(after);
+    this.changed();
+  }
+
+  private changed() {
+    this.doc.modified = Date.now();
+    this.cb.onHistory(this.undoStack.length > 0, this.redoStack.length > 0);
+    this.cb.onChange();
+  }
+
+  undo() {
+    this.commitTextEdit();
+    const e = this.undoStack.pop();
+    if (!e) return;
+    this.redoStack.push(e);
+    this.clearSelection();
+    this.restore(e.before);
+    this.changed();
+  }
+
+  redo() {
+    this.commitTextEdit();
+    const e = this.redoStack.pop();
+    if (!e) return;
+    this.undoStack.push(e);
+    this.clearSelection();
+    this.restore(e.after);
+    this.changed();
+  }
+
+  // ------------------------------------------------------------------ view
+
+  private resize() {
+    const r = this.viewport.getBoundingClientRect();
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    this.w = Math.max(1, Math.round(r.width));
+    this.h = Math.max(1, Math.round(r.height));
+    for (const c of [this.staticCanvas, this.liveCanvas]) {
+      c.width = Math.round(this.w * this.dpr);
+      c.height = Math.round(this.h * this.dpr);
+      c.style.width = `${this.w}px`;
+      c.style.height = `${this.h}px`;
+    }
+    this.staticDirty = this.liveDirty = true;
+    this.schedule();
+  }
+
+  get viewState() {
+    return { ...this.view };
+  }
+
+  private applyView() {
+    const { x, y, zoom: z } = this.view;
+    this.world.style.transform = `translate(${-x * z}px, ${-y * z}px) scale(${z})`;
+    this.applyBackground();
+    this.staticDirty = this.liveDirty = true;
+    this.schedule();
+    this.cb.onView({ ...this.view });
+    this.emitSelection();
+  }
+
+  private applyBackground() {
+    if (!this.doc) return;
+    const { x, y, zoom: z } = this.view;
+    const bg = this.doc.background;
+    const vp = this.viewport.style;
+    vp.setProperty('--page', this.doc.pageColor === 'dark' ? '#1f2328' : this.doc.pageColor === 'cream' ? '#fbf6e9' : '#ffffff');
+    const line = this.doc.pageColor === 'dark' ? 'rgba(140,170,220,0.22)' : 'rgba(80,130,200,0.22)';
+    const step = (bg === 'dots' ? 24 : 32) * z;
+    if (bg === 'plain') {
+      vp.backgroundImage = 'none';
+      return;
+    }
+    if (bg === 'ruled') {
+      vp.backgroundImage = `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`;
+    } else if (bg === 'grid') {
+      vp.backgroundImage = `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px)), linear-gradient(to right, transparent calc(100% - 1px), ${line} calc(100% - 1px))`;
+    } else {
+      vp.backgroundImage = `radial-gradient(circle at 1px 1px, ${line.replace('0.22', '0.55')} 1.2px, transparent 1.3px)`;
+    }
+    vp.backgroundSize = `${step}px ${step}px`;
+    const ox = (((-x * z) % step) + step) % step;
+    const oy = (((-y * z) % step) + step) % step;
+    vp.backgroundPosition = `${ox}px ${oy}px`;
+  }
+
+  private setView(v: ViewState) {
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.zoom));
+    this.view = { x: Math.max(-200, v.x), y: Math.max(-200, v.y), zoom };
+    this.applyView();
+  }
+
+  /** zoom keeping the page point under screen point (sx, sy) fixed */
+  zoomAt(zoom: number, sx = this.w / 2, sy = this.h / 3) {
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+    const px = this.view.x + sx / this.view.zoom;
+    const py = this.view.y + sy / this.view.zoom;
+    this.setView({ zoom: z, x: px - sx / z, y: py - sy / z });
+  }
+
+  zoomBy(f: number) {
+    this.zoomAt(this.view.zoom * f);
+  }
+
+  scrollBy(dx: number, dy: number) {
+    this.setView({ ...this.view, x: this.view.x + dx / this.view.zoom, y: this.view.y + dy / this.view.zoom });
+  }
+
+  screenToPage(sx: number, sy: number) {
+    return { x: this.view.x + sx / this.view.zoom, y: this.view.y + sy / this.view.zoom };
+  }
+
+  pageToScreen(x: number, y: number) {
+    return { x: (x - this.view.x) * this.view.zoom, y: (y - this.view.y) * this.view.zoom };
+  }
+
+  private local(e: { clientX: number; clientY: number }) {
+    const r = this.viewport.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  // ------------------------------------------------------------------ tools
+
+  setTool(t: ToolState) {
+    if (t.kind !== this.tool.kind) {
+      if (t.kind !== 'lasso') this.clearSelection();
+      if (t.kind !== 'text') {
+        const a = document.activeElement as HTMLElement | null;
+        if (a && this.world.contains(a)) a.blur();
+        this.commitTextEdit();
+      }
+    }
+    this.tool = t;
+    this.viewport.dataset.tool = t.kind;
+    this.liveDirty = true;
+    this.schedule();
+  }
+
+  private capture(id: number) {
+    try {
+      this.viewport.setPointerCapture(id);
+    } catch {
+      /* pointer already gone */
+    }
+  }
+
+  private effectiveTool(e: PointerEvent): ToolKind {
+    if (this.spaceDown) return 'pan';
+    if (e.pointerType === 'pen') {
+      if (e.button === 5 || (e.buttons & 32) !== 0) return 'eraser';
+      if ((e.buttons & 2) !== 0 && this.tool.barrelButton !== 'none') return this.tool.barrelButton;
+    }
+    return this.tool.kind;
+  }
+
+  // ------------------------------------------------------------------ pointer input
+
+  private onDown(e: PointerEvent) {
+    const target = e.target as HTMLElement;
+    if (target.closest('.no-ink')) return; // floating toolbars etc.
+
+    if (e.pointerType === 'pen') this.penNear = performance.now();
+
+    if (e.pointerType === 'touch') {
+      // palm rejection: ignore the hand while the pen is in use
+      if (this.gesture?.kind === 'draw' && !this.gesture.touch) return;
+      if (performance.now() - this.penNear < 600) return;
+      const p = this.local(e);
+      this.touches.set(e.pointerId, p);
+      this.capture(e.pointerId);
+      if (this.touches.size === 1) {
+        const kind = this.tool.kind;
+        const inkTool = kind === 'pen' || kind === 'highlighter' || kind === 'eraser' || kind === 'shape';
+        if (this.tool.fingerDraws && inkTool) {
+          this.begin(e, kind, true);
+        } else if (kind === 'lasso' && this.tool.fingerDraws) {
+          this.begin(e, kind, true);
+        } else if (kind === 'text' && target.closest('.item-text .body')) {
+          this.touches.delete(e.pointerId); // let the text box handle it
+        } else {
+          this.gesture = { kind: 'pan', id: e.pointerId, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y };
+        }
+      } else if (this.touches.size === 2) {
+        // second finger: switch to pinch, discarding a finger stroke in progress
+        if (this.gesture && this.gesture.kind === 'draw') this.liveDirty = true;
+        this.gesture = null;
+        const [a, b] = [...this.touches.values()];
+        const cx = (a.x + b.x) / 2,
+          cy = (a.y + b.y) / 2;
+        const pp = this.screenToPage(cx, cy);
+        this.pinch = { dist: Math.hypot(a.x - b.x, a.y - b.y), cx, cy, zoom: this.view.zoom, px: pp.x, py: pp.y };
+        this.schedule();
+      }
+      e.preventDefault();
+      return;
+    }
+
+    if (e.pointerType === 'mouse' && e.button === 1) {
+      const p = this.local(e);
+      this.capture(e.pointerId);
+      this.gesture = { kind: 'pan', id: e.pointerId, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y };
+      e.preventDefault();
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const kind = this.effectiveTool(e);
+    if (kind === 'text') {
+      if (target.closest('.item-text .body') || target.closest('.vref')) return; // typing / clicking inside a text box
+      e.preventDefault();
+      // the box is created on pointer-up: focusing it now would be undone by the click's own focus handling
+      const p = this.local(e);
+      const pp = this.screenToPage(p.x, p.y);
+      this.pendingText = { id: e.pointerId, x: pp.x, y: pp.y, sx: p.x, sy: p.y };
+      this.lastTap = pp;
+      return;
+    }
+    this.begin(e, kind, false);
+  }
+
+  private begin(e: PointerEvent, kind: ToolKind, touch: boolean) {
+    e.preventDefault();
+    this.commitTextEdit();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const p = this.local(e);
+    const pp = this.screenToPage(p.x, p.y);
+    this.lastTap = pp;
+    this.capture(e.pointerId);
+    switch (kind) {
+      case 'pen':
+      case 'highlighter': {
+        const s = kind === 'pen' ? this.tool.pen : this.tool.highlighter;
+        const pressure = e.pointerType === 'pen' && e.pressure > 0 && e.pressure !== 0.5;
+        this.gesture = {
+          kind: 'draw',
+          id: e.pointerId,
+          pts: [pp.x, pp.y, e.pressure || 0.5],
+          style: kind === 'highlighter' ? 'highlighter' : s.style,
+          color: s.color,
+          width: s.width,
+          pressure,
+          touch,
+        };
+        this.clearSelection();
+        break;
+      }
+      case 'shape':
+        this.gesture = { kind: 'shape', id: e.pointerId, x0: pp.x, y0: pp.y, x1: pp.x, y1: pp.y };
+        this.clearSelection();
+        break;
+      case 'eraser':
+        this.gesture = { kind: 'erase', id: e.pointerId, lx: pp.x, ly: pp.y, before: this.snap(), changed: false };
+        this.clearSelection();
+        this.eraseSegment(pp.x, pp.y, pp.x, pp.y);
+        break;
+      case 'lasso': {
+        // grab a handle or the current selection, pick an item, or start a new lasso
+        if (this.sel) {
+          const b = this.sel.bbox;
+          const hs = HANDLE / this.view.zoom;
+          if (Math.abs(pp.x - b.x1) < hs && Math.abs(pp.y - b.y1) < hs) {
+            this.gesture = { kind: 'scale', id: e.pointerId, ax: b.x0, ay: b.y0, bx: b.x1, by: b.y1, f: 1 };
+            break;
+          }
+          if (contains(b, pp.x, pp.y, 4 / this.view.zoom)) {
+            this.gesture = { kind: 'move', id: e.pointerId, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
+            this.staticDirty = true;
+            break;
+          }
+        }
+        const hit = this.hitItem(pp.x, pp.y);
+        if (hit) {
+          this.selectWith(new Set(), new Set([hit.id]));
+          this.gesture = { kind: 'move', id: e.pointerId, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
+          this.staticDirty = true;
+          break;
+        }
+        this.clearSelection();
+        this.gesture = { kind: 'lasso', id: e.pointerId, poly: [pp.x, pp.y] };
+        break;
+      }
+      case 'pan':
+        this.gesture = { kind: 'pan', id: e.pointerId, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y };
+        break;
+    }
+    this.liveDirty = true;
+    this.schedule();
+  }
+
+  private onMove(e: PointerEvent) {
+    if (e.pointerType === 'pen') this.penNear = performance.now();
+    if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
+      this.touches.set(e.pointerId, this.local(e));
+      if (this.pinch && this.touches.size >= 2) {
+        const [a, b] = [...this.touches.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        const cx = (a.x + b.x) / 2,
+          cy = (a.y + b.y) / 2;
+        const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (this.pinch.zoom * dist) / Math.max(1, this.pinch.dist)));
+        this.setView({ zoom: z, x: this.pinch.px - cx / z, y: this.pinch.py - cy / z });
+        return;
+      }
+    }
+    const g = this.gesture;
+    const p = this.local(e);
+    if (!g || g.id !== e.pointerId) {
+      // hover feedback for the eraser
+      if (this.tool.kind === 'eraser' || (e.pointerType === 'pen' && (e.buttons & 32) !== 0)) {
+        this.hover = p;
+        this.liveDirty = true;
+        this.schedule();
+      } else if (this.hover) {
+        this.hover = null;
+        this.liveDirty = true;
+        this.schedule();
+      }
+      return;
+    }
+    switch (g.kind) {
+      case 'draw': {
+        const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        for (const ce of evs.length ? evs : [e]) {
+          const q = this.screenToPage(...xy(this.local(ce)));
+          const n = g.pts.length;
+          const dx = q.x - g.pts[n - 3],
+            dy = q.y - g.pts[n - 2];
+          if (dx * dx + dy * dy < (0.35 / this.view.zoom) ** 2) continue;
+          g.pts.push(q.x, q.y, ce.pressure || 0.5);
+        }
+        this.liveDirty = true;
+        break;
+      }
+      case 'shape': {
+        const q = this.screenToPage(p.x, p.y);
+        g.x1 = q.x;
+        g.y1 = q.y;
+        if (e.shiftKey) this.constrainShape(g);
+        this.liveDirty = true;
+        break;
+      }
+      case 'erase': {
+        const q = this.screenToPage(p.x, p.y);
+        this.eraseSegment(g.lx, g.ly, q.x, q.y);
+        g.lx = q.x;
+        g.ly = q.y;
+        this.hover = p;
+        this.liveDirty = true;
+        break;
+      }
+      case 'lasso': {
+        const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        for (const ce of evs.length ? evs : [e]) {
+          const q = this.screenToPage(...xy(this.local(ce)));
+          g.poly.push(q.x, q.y);
+        }
+        this.liveDirty = true;
+        break;
+      }
+      case 'move': {
+        const q = this.screenToPage(p.x, p.y);
+        g.dx = q.x - g.sx;
+        g.dy = q.y - g.sy;
+        if (Math.hypot(g.dx, g.dy) * this.view.zoom > 3) g.moved = true;
+        this.moveItemsDom(g.dx, g.dy, 1);
+        this.liveDirty = true;
+        this.emitSelection();
+        break;
+      }
+      case 'scale': {
+        const q = this.screenToPage(p.x, p.y);
+        const w0 = Math.max(1, g.bx - g.ax),
+          h0 = Math.max(1, g.by - g.ay);
+        g.f = Math.max(0.1, Math.min(10, Math.max((q.x - g.ax) / w0, (q.y - g.ay) / h0)));
+        this.moveItemsDom(0, 0, g.f, g.ax, g.ay);
+        this.liveDirty = true;
+        this.emitSelection();
+        break;
+      }
+      case 'pan':
+        this.setView({ ...this.view, x: g.vx - (p.x - g.sx) / this.view.zoom, y: g.vy - (p.y - g.sy) / this.view.zoom });
+        return;
+    }
+    this.schedule();
+  }
+
+  private onUp(e: PointerEvent, cancelled = false) {
+    const pt = this.pendingText;
+    if (pt && pt.id === e.pointerId) {
+      this.pendingText = null;
+      const p = this.local(e);
+      if (!cancelled && Math.hypot(p.x - pt.sx, p.y - pt.sy) < 14) {
+        // tapping the margin of an existing box edits it, otherwise a new box starts here
+        const hit = this.hitItem(pt.x, pt.y);
+        if (hit && hit.type === 'text') this.cb.focusText(hit.id, true);
+        else this.insertText(pt.x, pt.y);
+      }
+      return;
+    }
+    if (e.pointerType === 'touch') {
+      this.touches.delete(e.pointerId);
+      if (this.touches.size < 2) this.pinch = null;
+      if (this.touches.size === 1 && !this.gesture) {
+        // continue panning with the remaining finger
+        const [[id, p]] = [...this.touches.entries()];
+        this.gesture = { kind: 'pan', id, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y };
+      }
+    }
+    const g = this.gesture;
+    if (!g || g.id !== e.pointerId) return;
+    this.gesture = null;
+    if (cancelled && g.kind === 'draw') {
+      this.liveDirty = true;
+      this.schedule();
+      return;
+    }
+    switch (g.kind) {
+      case 'draw':
+        this.finishStroke(g);
+        break;
+      case 'shape':
+        this.finishShape(g);
+        break;
+      case 'erase':
+        if (g.changed) this.commit(g.before, this.snap());
+        this.hover = e.pointerType === 'mouse' ? this.local(e) : null;
+        break;
+      case 'lasso':
+        this.finishLasso(g.poly);
+        break;
+      case 'move':
+        if (g.moved) this.transformSelection(g.dx, g.dy, 1, 0, 0);
+        else {
+          this.moveItemsDom(0, 0, 1);
+          this.staticDirty = true;
+        }
+        break;
+      case 'scale':
+        this.transformSelection(0, 0, g.f, g.ax, g.ay);
+        break;
+    }
+    this.liveDirty = true;
+    this.schedule();
+  }
+
+  private onWheel(e: WheelEvent) {
+    if ((e.target as HTMLElement).closest('.no-ink')) return;
+    e.preventDefault();
+    const p = this.local(e);
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.h : 1;
+    if (e.ctrlKey || e.metaKey) {
+      const f = Math.exp((-e.deltaY * unit) / 400);
+      this.zoomAt(this.view.zoom * f, p.x, p.y);
+    } else if (e.shiftKey && !e.deltaX) {
+      this.scrollBy(e.deltaY * unit, 0);
+    } else {
+      this.scrollBy(e.deltaX * unit, e.deltaY * unit);
+    }
+  }
+
+  private onDblClick(e: MouseEvent) {
+    if (this.tool.kind !== 'lasso') return;
+    const p = this.local(e);
+    const pp = this.screenToPage(p.x, p.y);
+    const hit = this.hitItem(pp.x, pp.y);
+    if (hit?.type === 'text') this.cb.focusText(hit.id, true);
+  }
+
+  // ------------------------------------------------------------------ drawing
+
+  private finishStroke(g: Extract<Gesture, { kind: 'draw' }>) {
+    let pts = g.pts;
+    if (pts.length === 3) pts = [pts[0], pts[1], pts[2], pts[0] + 0.2, pts[1] + 0.2, pts[2]]; // a dot
+    const s = makeStroke({
+      style: g.style,
+      color: g.color,
+      width: g.width,
+      shape: false,
+      pressure: g.pressure,
+      pts: new Float32Array(pts),
+    });
+    const before = this.snap();
+    const strokes = [...this.strokes, s];
+    // draw just the new stroke on the static layer (no full redraw) unless it is a highlighter,
+    // which must stay underneath existing ink
+    const quick = s.style !== 'highlighter' && !this.staticDirty;
+    this.undoStack.push({ before, after: { strokes, items: this.items } });
+    if (this.undoStack.length > 300) this.undoStack.shift();
+    this.redoStack = [];
+    this.strokes = strokes;
+    if (quick) {
+      this.prepare(this.sctx);
+      drawStroke(this.sctx, s, this.pageColor);
+    } else this.staticDirty = true;
+    this.changed();
+  }
+
+  private constrainShape(g: Extract<Gesture, { kind: 'shape' }>) {
+    const dx = g.x1 - g.x0,
+      dy = g.y1 - g.y0;
+    if (this.tool.shape === 'line' || this.tool.shape === 'arrow') {
+      const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+      const d = Math.hypot(dx, dy);
+      g.x1 = g.x0 + Math.cos(a) * d;
+      g.y1 = g.y0 + Math.sin(a) * d;
+    } else {
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      g.x1 = g.x0 + Math.sign(dx || 1) * d;
+      g.y1 = g.y0 + Math.sign(dy || 1) * d;
+    }
+  }
+
+  private shapePoints(kind: ShapeKind, x0: number, y0: number, x1: number, y1: number): number[][] {
+    switch (kind) {
+      case 'line':
+        return [[x0, y0, x1, y1]];
+      case 'arrow': {
+        const a = Math.atan2(y1 - y0, x1 - x0);
+        const len = Math.min(28, Math.hypot(x1 - x0, y1 - y0) * 0.35) + this.tool.pen.width * 1.5;
+        const l = [x1 - len * Math.cos(a - 0.45), y1 - len * Math.sin(a - 0.45)];
+        const r = [x1 - len * Math.cos(a + 0.45), y1 - len * Math.sin(a + 0.45)];
+        return [
+          [x0, y0, x1, y1],
+          [l[0], l[1], x1, y1, r[0], r[1]],
+        ];
+      }
+      case 'rect':
+        return [[x0, y0, x1, y0, x1, y1, x0, y1, x0, y0]];
+      case 'triangle':
+        return [[(x0 + x1) / 2, y0, x1, y1, x0, y1, (x0 + x1) / 2, y0]];
+      case 'ellipse': {
+        const cx = (x0 + x1) / 2,
+          cy = (y0 + y1) / 2,
+          rx = Math.abs(x1 - x0) / 2,
+          ry = Math.abs(y1 - y0) / 2;
+        const n = Math.max(24, Math.min(120, Math.round((rx + ry) / 3)));
+        const pts: number[] = [];
+        for (let i = 0; i <= n; i++) {
+          const t = (i / n) * Math.PI * 2;
+          pts.push(cx + rx * Math.cos(t), cy + ry * Math.sin(t));
+        }
+        return [pts];
+      }
+    }
+  }
+
+  private shapeStrokes(g: Extract<Gesture, { kind: 'shape' }>): Stroke[] {
+    const pen = this.tool.pen;
+    return this.shapePoints(this.tool.shape, g.x0, g.y0, g.x1, g.y1).map((poly) => {
+      const pts: number[] = [];
+      for (let i = 0; i < poly.length; i += 2) pts.push(poly[i], poly[i + 1], 0.5);
+      return makeStroke({ style: pen.style === 'highlighter' ? 'highlighter' : 'ballpoint', color: pen.color, width: pen.width, shape: true, pressure: false, pts: new Float32Array(densify(pts, 4)) });
+    });
+  }
+
+  private finishShape(g: Extract<Gesture, { kind: 'shape' }>) {
+    if (Math.hypot(g.x1 - g.x0, g.y1 - g.y0) * this.view.zoom < 4) return;
+    const added = this.shapeStrokes(g);
+    this.commit(this.snap(), { strokes: [...this.strokes, ...added], items: this.items });
+  }
+
+  // ------------------------------------------------------------------ eraser
+
+  private eraseSegment(ax: number, ay: number, bx: number, by: number) {
+    const g = this.gesture as Extract<Gesture, { kind: 'erase' }>;
+    const r = this.tool.eraserSize / 2 / this.view.zoom;
+    const box: BBox = { x0: Math.min(ax, bx) - r, y0: Math.min(ay, by) - r, x1: Math.max(ax, bx) + r, y1: Math.max(ay, by) + r };
+    let changed = false;
+    const next: Stroke[] = [];
+    for (const s of this.strokes) {
+      if (!intersects(s.bbox, box)) {
+        next.push(s);
+        continue;
+      }
+      const rr = (r + s.width / 2) ** 2;
+      const p = s.pts;
+      if (this.tool.eraserMode === 'stroke') {
+        let hit = false;
+        for (let i = 0; i < p.length && !hit; i += 3) {
+          if (i + 3 < p.length) hit = segSegDistSq(p[i], p[i + 1], p[i + 3], p[i + 4], ax, ay, bx, by) <= rr;
+          else hit = distSqToSegment(p[i], p[i + 1], ax, ay, bx, by) <= rr;
+        }
+        if (hit) changed = true;
+        else next.push(s);
+      } else {
+        // point eraser: cut the stroke where the eraser passes
+        const pieces: number[][] = [];
+        let cur: number[] = [];
+        let cut = false;
+        for (let i = 0; i < p.length; i += 3) {
+          const inside = distSqToSegment(p[i], p[i + 1], ax, ay, bx, by) <= rr;
+          if (inside) {
+            cut = true;
+            if (cur.length >= 6) pieces.push(cur);
+            cur = [];
+          } else cur.push(p[i], p[i + 1], p[i + 2]);
+        }
+        if (!cut) {
+          next.push(s);
+          continue;
+        }
+        if (cur.length >= 6) pieces.push(cur);
+        changed = true;
+        for (const piece of pieces) next.push(makeStroke({ ...s, id: undefined, pts: new Float32Array(piece) }));
+      }
+    }
+    if (changed) {
+      this.strokes = next;
+      g.changed = true;
+      this.staticDirty = true;
+      this.schedule();
+    }
+  }
+
+  // ------------------------------------------------------------------ selection
+
+  private hitItem(x: number, y: number): Item | null {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (contains(itemBBox(this.items[i]), x, y, 2 / this.view.zoom)) return this.items[i];
+    }
+    return null;
+  }
+
+  private finishLasso(poly: number[]) {
+    if (poly.length < 6) {
+      // a tap: select the stroke under the pen, if any
+      const [x, y] = poly;
+      const r = 6 / this.view.zoom;
+      for (let i = this.strokes.length - 1; i >= 0; i--) {
+        const s = this.strokes[i];
+        if (!contains(s.bbox, x, y, r)) continue;
+        for (let k = 0; k + 3 < s.pts.length; k += 3) {
+          if (distSqToSegment(x, y, s.pts[k], s.pts[k + 1], s.pts[k + 3], s.pts[k + 4]) <= (r + s.width / 2) ** 2) {
+            this.selectWith(new Set([s.id]), new Set());
+            return;
+          }
+        }
+      }
+      this.clearSelection();
+      return;
+    }
+    const lb = computeBBox(new Float32Array(poly.flatMap((v, i) => (i % 2 ? [v, 0] : [v]))));
+    const strokes = new Set<number>();
+    for (const s of this.strokes) {
+      if (!intersects(s.bbox, lb)) continue;
+      let inside = 0,
+        total = 0;
+      const step = Math.max(3, Math.floor(s.pts.length / 3 / 24) * 3);
+      for (let i = 0; i < s.pts.length; i += step) {
+        total++;
+        if (pointInPolygon(s.pts[i], s.pts[i + 1], poly)) inside++;
+      }
+      if (total && inside / total >= 0.6) strokes.add(s.id);
+    }
+    const items = new Set<string>();
+    for (const it of this.items) {
+      const b = itemBBox(it);
+      if (pointInPolygon((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, poly)) items.add(it.id);
+    }
+    if (strokes.size || items.size) this.selectWith(strokes, items);
+    else this.clearSelection();
+  }
+
+  private selectWith(strokes: Set<number>, items: Set<string>) {
+    let bbox: BBox | null = null;
+    for (const s of this.strokes) if (strokes.has(s.id)) bbox = union(bbox, s.bbox);
+    for (const it of this.items) if (items.has(it.id)) bbox = union(bbox, itemBBox(it));
+    if (!bbox) return this.clearSelection();
+    this.sel = { strokes, items, bbox };
+    this.liveDirty = true;
+    this.schedule();
+    this.emitSelection();
+  }
+
+  /** select everything (Ctrl+A) */
+  selectAll() {
+    this.selectWith(new Set(this.strokes.map((s) => s.id)), new Set(this.items.map((i) => i.id)));
+  }
+
+  clearSelection() {
+    if (!this.sel) return;
+    this.sel = null;
+    this.liveDirty = this.staticDirty = true;
+    this.schedule();
+    this.cb.onSelection(null);
+  }
+
+  get hasSelection() {
+    return !!this.sel;
+  }
+
+  private emitSelection() {
+    if (!this.sel) return;
+    let b = this.sel.bbox;
+    const g = this.gesture;
+    if (g?.kind === 'move') b = { x0: b.x0 + g.dx, y0: b.y0 + g.dy, x1: b.x1 + g.dx, y1: b.y1 + g.dy };
+    if (g?.kind === 'scale') b = { x0: g.ax, y0: g.ay, x1: g.ax + (b.x1 - g.ax) * g.f, y1: g.ay + (b.y1 - g.ay) * g.f };
+    const a = this.pageToScreen(b.x0, b.y0);
+    const c = this.pageToScreen(b.x1, b.y1);
+    const only = this.sel.items.size === 1 && this.sel.strokes.size === 0 ? this.items.find((i) => this.sel!.items.has(i.id)) : undefined;
+    this.cb.onSelection({
+      rect: { left: a.x, top: a.y, width: c.x - a.x, height: c.y - a.y },
+      strokes: this.sel.strokes.size,
+      items: this.sel.items.size,
+      textItem: only?.type === 'text' ? only : undefined,
+    });
+  }
+
+  /** live-preview moving/scaling DOM items during a drag */
+  private moveItemsDom(dx: number, dy: number, f: number, ox = 0, oy = 0) {
+    if (!this.sel) return;
+    for (const id of this.sel.items) {
+      const el = this.world.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
+      const it = this.items.find((i) => i.id === id);
+      if (!el || !it) continue;
+      if (f === 1) {
+        el.style.left = `${it.x + dx}px`;
+        el.style.top = `${it.y + dy}px`;
+        el.style.width = `${it.w}px`;
+        if (it.type === 'image') el.style.height = `${it.h}px`;
+      } else {
+        el.style.left = `${ox + (it.x - ox) * f}px`;
+        el.style.top = `${oy + (it.y - oy) * f}px`;
+        el.style.width = `${it.w * f}px`;
+        if (it.type === 'image') el.style.height = `${it.h * f}px`;
+      }
+    }
+  }
+
+  private transformPts(pts: Float32Array, dx: number, dy: number, f: number, ox: number, oy: number) {
+    const out = new Float32Array(pts.length);
+    for (let i = 0; i < pts.length; i += 3) {
+      out[i] = ox + (pts[i] - ox) * f + dx;
+      out[i + 1] = oy + (pts[i + 1] - oy) * f + dy;
+      out[i + 2] = pts[i + 2];
+    }
+    return out;
+  }
+
+  private transformSelection(dx: number, dy: number, f: number, ox: number, oy: number) {
+    if (!this.sel) return;
+    const sel = this.sel;
+    const before = this.snap();
+    const strokes = this.strokes.map((s) =>
+      sel.strokes.has(s.id)
+        ? makeStroke({ ...s, id: s.id, width: s.shape ? s.width * f : s.width * Math.sqrt(f), pts: this.transformPts(s.pts, dx, dy, f, ox, oy) })
+        : s,
+    );
+    const items = this.items.map((it) =>
+      sel.items.has(it.id)
+        ? {
+            ...it,
+            x: ox + (it.x - ox) * f + dx,
+            y: oy + (it.y - oy) * f + dy,
+            w: Math.max(40, it.w * f),
+            h: it.type === 'image' ? it.h * f : it.h,
+          }
+        : it,
+    );
+    this.commit(before, { strokes, items });
+    this.selectWith(sel.strokes, sel.items);
+  }
+
+  deleteSelection() {
+    if (!this.sel) return;
+    const sel = this.sel;
+    this.sel = null;
+    this.commit(this.snap(), {
+      strokes: this.strokes.filter((s) => !sel.strokes.has(s.id)),
+      items: this.items.filter((i) => !sel.items.has(i.id)),
+    });
+    this.cb.onSelection(null);
+  }
+
+  copySelection(cut = false) {
+    if (!this.sel) return false;
+    const sel = this.sel;
+    this.syncTextFromDom();
+    clipboard = {
+      strokes: this.strokes.filter((s) => sel.strokes.has(s.id)),
+      items: this.items.filter((i) => sel.items.has(i.id)).map((i) => ({ ...i })),
+    };
+    if (cut) this.deleteSelection();
+    return true;
+  }
+
+  get canPaste() {
+    return !!clipboard;
+  }
+
+  /** paste the internal clipboard; assets for pictures must already be in the doc */
+  paste() {
+    if (!clipboard) return false;
+    const off = 24 / this.view.zoom;
+    const strokes = clipboard.strokes.map((s) => makeStroke({ ...s, id: undefined, pts: this.transformPts(s.pts, off, off, 1, 0, 0) }));
+    const items = clipboard.items.map((i) => ({ ...i, id: newId(), x: i.x + off, y: i.y + off }));
+    this.commit(this.snap(), { strokes: [...this.strokes, ...strokes], items: [...this.items, ...items] });
+    this.selectWith(new Set(strokes.map((s) => s.id)), new Set(items.map((i) => i.id)));
+    clipboard = { strokes, items };
+    return true;
+  }
+
+  clipboardAssets(): string[] {
+    return (clipboard?.items ?? []).filter((i) => i.type === 'image').map((i) => (i as { asset: string }).asset);
+  }
+
+  recolorSelection(color: string) {
+    if (!this.sel || !this.sel.strokes.size) return;
+    const sel = this.sel;
+    this.commit(this.snap(), {
+      strokes: this.strokes.map((s) => (sel.strokes.has(s.id) ? makeStroke({ ...s, id: s.id, color }) : s)),
+      items: this.items,
+    });
+    this.selectWith(sel.strokes, sel.items);
+  }
+
+  // ------------------------------------------------------------------ items
+
+  /** where new content goes: the last place the user touched, if visible */
+  private insertionPoint(w: number): { x: number; y: number } {
+    const z = this.view.zoom;
+    const vis: BBox = { x0: this.view.x, y0: this.view.y, x1: this.view.x + this.w / z, y1: this.view.y + this.h / z };
+    // stack consecutive inserts below each other
+    if (this.lastInsert && performance.now() - this.lastInsert.at < 10 * 60_000) {
+      const prev = this.items.find((i) => i.id === this.lastInsert!.id);
+      if (prev) {
+        // the DOM knows the real height of a freshly inserted text box
+        const el = this.world.querySelector<HTMLElement>(`[data-item="${CSS.escape(prev.id)}"]`);
+        const h = el ? Math.max(prev.h, el.offsetHeight) : prev.h;
+        if (contains(vis, prev.x, prev.y + h)) return { x: prev.x, y: prev.y + h + 16 };
+      }
+    }
+    let p = this.lastTap && contains(vis, this.lastTap.x, this.lastTap.y) ? { ...this.lastTap } : { x: vis.x0 + 40 / z, y: vis.y0 + 40 / z };
+    // avoid covering other boxes
+    for (let guard = 0; guard < 50; guard++) {
+      const box: BBox = { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + 60 };
+      const hit = this.items.find((i) => intersects(itemBBox(i), box));
+      if (!hit) break;
+      p = { x: p.x, y: hit.y + hit.h + 16 };
+    }
+    return p;
+  }
+
+  private reveal(x: number, y: number, w: number, h: number) {
+    const z = this.view.zoom;
+    const top = this.view.y,
+      bottom = this.view.y + this.h / z;
+    if (y < top || y + Math.min(h, this.h / z / 2) > bottom) {
+      this.setView({ ...this.view, y: Math.max(-40, y - 60 / z) });
+    }
+    const left = this.view.x,
+      right = this.view.x + this.w / z;
+    if (x < left || x + Math.min(w, this.w / z) > right) this.setView({ ...this.view, x: Math.max(-40, x - 40 / z) });
+  }
+
+  insertText(x?: number, y?: number, html = '', verse?: TextItem['verse'], width?: number): TextItem {
+    this.commitTextEdit();
+    const w = width ?? (verse ? 440 : 360);
+    const p = x !== undefined && y !== undefined ? { x, y: y - 12 } : this.insertionPoint(w);
+    const item: TextItem = { id: newId('t'), type: 'text', x: p.x, y: p.y, w, h: verse ? 80 : 28, html, verse };
+    this.commit(this.snap(), { strokes: this.strokes, items: [...this.items, item] });
+    this.lastInsert = { id: item.id, at: performance.now() };
+    this.reveal(item.x, item.y, item.w, item.h);
+    if (!verse) this.cb.focusText(item.id, true);
+    return item;
+  }
+
+  /** typing on the keyboard while no text box is focused starts a new box (like OneNote) */
+  startTyping(text: string) {
+    const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const p = this.lastTap && contains(this.visible(), this.lastTap.x, this.lastTap.y) ? this.lastTap : undefined;
+    this.insertText(p?.x, p ? p.y + 12 : undefined, esc);
+    this.lastTap = null;
+  }
+
+  insertImage(asset: string, w: number, h: number, x?: number, y?: number) {
+    const max = 520;
+    const scale = Math.min(1, max / w);
+    const iw = w * scale,
+      ih = h * scale;
+    const p = x !== undefined && y !== undefined ? { x: x - iw / 2, y: y - ih / 2 } : this.insertionPoint(iw);
+    const item: Item = { id: newId('m'), type: 'image', x: p.x, y: p.y, w: iw, h: ih, asset };
+    this.commit(this.snap(), { strokes: this.strokes, items: [...this.items, item] });
+    this.lastInsert = { id: item.id, at: performance.now() };
+    this.reveal(item.x, item.y, iw, ih);
+    if (this.tool.kind === 'lasso') this.selectWith(new Set(), new Set([item.id]));
+  }
+
+  addAsset(a: { id: string; mime: string; data: Uint8Array }) {
+    this.doc.assets.set(a.id, a);
+  }
+
+  get assets() {
+    return this.doc.assets;
+  }
+
+  /** DOM reports the rendered height of a text box (not an undoable change) */
+  setItemHeight(id: string, h: number) {
+    const it = this.items.find((i) => i.id === id);
+    if (it && Math.abs(it.h - h) > 0.5) {
+      it.h = h;
+      if (this.sel?.items.has(id)) this.selectWith(this.sel.strokes, this.sel.items);
+    }
+  }
+
+  /** a text box gained focus: remember its state for one undo step */
+  beginTextEdit(id: string) {
+    if (this.textEditBefore?.id === id) return;
+    this.commitTextEdit();
+    const before = this.snap();
+    // give the edited box a fresh object so history snapshots stay untouched while typing
+    this.items = this.items.map((i) => (i.id === id ? { ...i } : i));
+    this.textEditBefore = { id, before };
+  }
+
+  /** text typed into a box (no history entry yet) */
+  textInput(id: string, html: string) {
+    const it = this.items.find((i) => i.id === id);
+    if (it && it.type === 'text') {
+      it.html = html;
+      this.doc.modified = Date.now();
+      this.cb.onChange();
+    }
+  }
+
+  /** a text box lost focus: one undo step for the whole edit; drop empty boxes */
+  commitTextEdit() {
+    const t = this.textEditBefore;
+    if (!t) return;
+    this.syncTextFromDom();
+    this.textEditBefore = null;
+    const it = this.items.find((i) => i.id === t.id) as TextItem | undefined;
+    const old = t.before.items.find((i) => i.id === t.id) as TextItem | undefined;
+    if (it && !it.verse && isBlankHtml(it.html)) {
+      this.items = this.items.filter((i) => i.id !== t.id);
+      // a box that was created and left empty leaves no trace in the history
+      const top = this.undoStack[this.undoStack.length - 1];
+      if (top && !top.before.items.some((i) => i.id === t.id) && top.after.items.some((i) => i.id === t.id)) {
+        this.undoStack.pop();
+        this.restore(top.before);
+        this.changed();
+        return;
+      }
+      this.commit(t.before, this.snap());
+      this.cb.onItems(this.items);
+      return;
+    }
+    if (it && old && it.html !== old.html) {
+      this.undoStack.push({ before: t.before, after: this.snap() });
+      this.redoStack = [];
+      this.changed();
+    }
+  }
+
+  /** copy the text box being edited from the DOM into the model */
+  private syncTextFromDom() {
+    const id = this.textEditBefore?.id;
+    if (!id) return;
+    const it = this.items.find((i) => i.id === id);
+    const body = this.world.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"] .body`);
+    if (it && it.type === 'text' && body && body.innerHTML !== it.html) it.html = body.innerHTML;
+  }
+
+  deleteItem(id: string) {
+    this.commitTextEdit();
+    this.commit(this.snap(), { strokes: this.strokes, items: this.items.filter((i) => i.id !== id) });
+    if (this.sel?.items.has(id)) this.clearSelection();
+  }
+
+  openVerseOfSelection() {
+    const it = this.sel && this.items.find((i) => this.sel!.items.has(i.id) && i.type === 'text' && i.verse);
+    if (it && it.type === 'text') this.cb.openVerse?.(it);
+  }
+
+  /** drop position (client coords) -> page coords */
+  clientToPage(clientX: number, clientY: number) {
+    const p = this.local({ clientX, clientY });
+    return this.screenToPage(p.x, p.y);
+  }
+
+  // ------------------------------------------------------------------ rendering
+
+  private schedule() {
+    if (this.raf) return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = 0;
+      if (this.staticDirty) this.renderStatic();
+      if (this.liveDirty) this.renderLive();
+    });
+  }
+
+  private prepare(ctx: CanvasRenderingContext2D) {
+    const z = this.view.zoom * this.dpr;
+    ctx.setTransform(z, 0, 0, z, -this.view.x * z, -this.view.y * z);
+  }
+
+  private visible(): BBox {
+    const z = this.view.zoom;
+    return { x0: this.view.x, y0: this.view.y, x1: this.view.x + this.w / z, y1: this.view.y + this.h / z };
+  }
+
+  private hiddenForDrag(): Set<number> | null {
+    const g = this.gesture;
+    if (this.sel && (g?.kind === 'move' || g?.kind === 'scale')) return this.sel.strokes;
+    return null;
+  }
+
+  private renderStatic() {
+    this.staticDirty = false;
+    const ctx = this.sctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.staticCanvas.width, this.staticCanvas.height);
+    if (!this.doc) return;
+    this.prepare(ctx);
+    const vis = this.visible();
+    const hidden = this.hiddenForDrag();
+    const page = this.pageColor;
+    // highlighters first, so pen ink stays on top of them
+    for (const s of this.strokes) if (s.style === 'highlighter' && intersects(s.bbox, vis) && !hidden?.has(s.id)) drawStroke(ctx, s, page);
+    for (const s of this.strokes) if (s.style !== 'highlighter' && intersects(s.bbox, vis) && !hidden?.has(s.id)) drawStroke(ctx, s, page);
+  }
+
+  private renderLive() {
+    this.liveDirty = false;
+    const ctx = this.lctx;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.liveCanvas.width, this.liveCanvas.height);
+    if (!this.doc) return;
+    this.prepare(ctx);
+    const z = this.view.zoom;
+    const g = this.gesture;
+    const page = this.pageColor;
+    if (g?.kind === 'draw') {
+      const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: g.pressure, pts: g.pts }, false);
+      drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, page);
+    } else if (g?.kind === 'shape') {
+      for (const s of this.shapeStrokes(g)) drawStroke(ctx, s, page);
+    } else if (g?.kind === 'lasso') {
+      ctx.beginPath();
+      for (let i = 0; i < g.poly.length; i += 2) ctx.lineTo(g.poly[i], g.poly[i + 1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(59,91,219,0.06)';
+      ctx.fill();
+      ctx.setLineDash([6 / z, 5 / z]);
+      ctx.lineWidth = 1.5 / z;
+      ctx.strokeStyle = '#3b5bdb';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (this.sel) {
+      let { x0, y0, x1, y1 } = this.sel.bbox;
+      if (g?.kind === 'move' || g?.kind === 'scale') {
+        const dx = g.kind === 'move' ? g.dx : 0,
+          dy = g.kind === 'move' ? g.dy : 0;
+        const f = g.kind === 'scale' ? g.f : 1;
+        const ox = g.kind === 'scale' ? g.ax : 0,
+          oy = g.kind === 'scale' ? g.ay : 0;
+        ctx.save();
+        ctx.translate(dx, dy);
+        ctx.translate(ox, oy);
+        ctx.scale(f, f);
+        ctx.translate(-ox, -oy);
+        for (const s of this.strokes) if (this.sel.strokes.has(s.id)) drawStroke(ctx, s, page);
+        ctx.restore();
+        x0 = ox + (x0 - ox) * f + dx;
+        y0 = oy + (y0 - oy) * f + dy;
+        x1 = ox + (x1 - ox) * f + dx;
+        y1 = oy + (y1 - oy) * f + dy;
+      }
+      const pad = 4 / z;
+      ctx.setLineDash([5 / z, 4 / z]);
+      ctx.lineWidth = 1.25 / z;
+      ctx.strokeStyle = '#3b5bdb';
+      ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+      ctx.setLineDash([]);
+      const hs = HANDLE / z;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x1 - hs / 2, y1 - hs / 2, hs, hs);
+      ctx.strokeRect(x1 - hs / 2, y1 - hs / 2, hs, hs);
+    }
+    if (this.hover && (this.tool.kind === 'eraser' || g?.kind === 'erase')) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.beginPath();
+      ctx.arc(this.hover.x, this.hover.y, this.tool.eraserSize / 2, 0, Math.PI * 2);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(120,120,120,0.9)';
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  /** redraw everything (e.g. after the page colour changed) */
+  invalidate() {
+    this.staticDirty = this.liveDirty = true;
+    this.schedule();
+  }
+}
+
+function xy(p: { x: number; y: number }): [number, number] {
+  return [p.x, p.y];
+}
+
+function isEditable(t: EventTarget | null) {
+  const el = t as HTMLElement | null;
+  return !!el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
+}
+
+export function isBlankHtml(html: string) {
+  return html.replace(/<br\s*\/?>|&nbsp;|<\/?(div|p|span|b|i|u|strong|em)[^>]*>/gi, '').trim() === '';
+}
