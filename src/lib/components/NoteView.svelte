@@ -6,7 +6,7 @@
   import { markDirty, registerEngine } from '../notes/session.svelte';
   import { bibleBridge, notesBridge, toast } from '../state.svelte';
   import { errorText } from '../backend';
-  import { Trash2, Copy, Scissors, BookOpen, Type, CopyPlus } from '@lucide/svelte';
+  import { Trash2, Copy, Scissors, BookOpen, Type, CopyPlus, GripVertical } from '@lucide/svelte';
 
   interface Props {
     tool: ToolState;
@@ -279,11 +279,27 @@
       {#if it.type === 'text'}
         <div class="item item-text" class:verse={!!it.verse} data-item={it.id} style="left:{it.x}px; top:{it.y}px; width:{it.w}px">
           {#if it.verse}
-            <button class="vref" type="button" title="Open in the Bible panel" onclick={() => bibleBridge.openVerseItem?.(it)}>
+            <!-- the reference bar is the handle: drag to move, tap to open the passage -->
+            <button
+              class="vref"
+              type="button"
+              title="Drag to move · tap to open in the Bible"
+              onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move', () => bibleBridge.openVerseItem?.(it))}
+              onclick={(e) => e.detail === 0 && bibleBridge.openVerseItem?.(it)}
+            >
+              <GripVertical size={14} />
               {it.verse.ref}<span class="ver">{it.verse.version}</span>
             </button>
+          {:else}
+            <div
+              class="grip"
+              title="Drag to move"
+              role="presentation"
+              onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move')}
+            ></div>
           {/if}
           <div class="body" contenteditable="true" spellcheck="true" use:textBody={it}></div>
+          <div class="wgrip" title="Drag to change the width" role="presentation" onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'width')}></div>
         </div>
       {:else}
         <img
@@ -332,7 +348,6 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
-    cursor: crosshair;
     contain: strict;
   }
   .viewport.drop {
@@ -379,8 +394,10 @@
     font-size: 16px;
     line-height: 1.45;
   }
-  :global(.viewport[style*='#1f2328']) .item-text {
-    --ink-text: #e9e9ea;
+  /* dark / black paper: typed text and verse blocks are shown light, like OneNote
+     (invert + hue-rotate keeps colours recognisable) */
+  .viewport:global([data-page='dark']) .item-text {
+    filter: invert(1) hue-rotate(180deg);
   }
   .item-text .body {
     outline: none;
@@ -392,9 +409,60 @@
     -webkit-user-select: text;
     cursor: text;
   }
-  .viewport:global([data-tool='text']) .item-text .body,
-  .viewport:global([data-tool='text']) .vref,
-  .viewport:global([data-tool='lasso']) .vref {
+  .viewport:global([data-tool='text']) .item-text .body {
+    pointer-events: auto;
+  }
+  /* handles to move / resize boxes work with every tool */
+  .vref,
+  .wgrip {
+    pointer-events: auto;
+  }
+  .grip {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -14px;
+    height: 12px;
+    border-radius: 4px 4px 0 0;
+    background: repeating-linear-gradient(90deg, rgba(120, 130, 150, 0.45) 0 2px, transparent 2px 5px) center / 36px 4px no-repeat,
+      rgba(120, 130, 150, 0.14);
+    cursor: grab;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  /* plain text boxes show their handle while typing or selecting (not while writing, so it never
+     gets in the way of the pen) */
+  .viewport:global([data-tool='text']) .grip,
+  .viewport:global([data-tool='lasso']) .grip {
+    pointer-events: auto;
+  }
+  .viewport:global([data-tool='text']) .item-text:hover .grip,
+  .viewport:global([data-tool='lasso']) .item-text:hover .grip,
+  .item-text:focus-within .grip {
+    opacity: 1;
+  }
+  .wgrip {
+    position: absolute;
+    right: -7px;
+    bottom: -7px;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 2px solid var(--accent);
+    background: var(--page, #fff);
+    cursor: ew-resize;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .item-text:hover .wgrip,
+  .item-text:focus-within .wgrip {
+    opacity: 0.85;
+  }
+  .item-text:not(.verse) .wgrip {
+    pointer-events: none;
+  }
+  .viewport:global([data-tool='text']) .item-text .wgrip,
+  .viewport:global([data-tool='lasso']) .item-text .wgrip {
     pointer-events: auto;
   }
   .viewport:global([data-tool='text']) .item-text .body:hover {
@@ -424,14 +492,26 @@
     margin-right: 2px;
   }
   .vref {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
     font: 600 13px var(--ui-font);
     color: var(--accent);
     background: none;
     border: 0;
-    padding: 2px 4px 4px;
-    cursor: pointer;
+    border-radius: 4px;
+    padding: 3px 4px 4px 0;
+    cursor: grab;
     text-align: left;
+    touch-action: none;
+  }
+  .vref:hover {
+    background: rgba(59, 91, 219, 0.08);
+  }
+  .vref :global(svg) {
+    opacity: 0.55;
+    flex: none;
   }
   .vref .ver {
     margin-left: 6px;

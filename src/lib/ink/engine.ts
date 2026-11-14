@@ -9,7 +9,7 @@
 // Battery: nothing is animated or polled. Work happens only in response to input,
 // coalesced to at most one redraw per display frame.
 
-import { buildPath, drawPath, drawStroke } from './render';
+import { buildPath, displayColor, drawPath, drawStroke, isDarkPage, PAGE_COLORS } from './render';
 import { contains, densify, distSqToSegment, intersects, itemBBox, pointInPolygon, segSegDistSq, union } from './geometry';
 import {
   computeBBox,
@@ -73,11 +73,12 @@ interface Snapshot {
 }
 
 type Gesture =
-  | { kind: 'draw'; id: number; pts: number[]; style: PenStyle; color: string; width: number; pressure: boolean; touch: boolean }
+  | { kind: 'draw'; id: number; pts: number[]; pred: number[]; style: PenStyle; color: string; width: number; pressure: boolean; touch: boolean }
   | { kind: 'shape'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'erase'; id: number; lx: number; ly: number; before: Snapshot; changed: boolean }
   | { kind: 'lasso'; id: number; poly: number[] }
-  | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean }
+  | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean; tap?: () => void; transient?: boolean }
+  | { kind: 'width'; id: number; item: string; sx: number; w0: number; w: number }
   | { kind: 'scale'; id: number; ax: number; ay: number; bx: number; by: number; f: number }
   | { kind: 'pan'; id: number; sx: number; sy: number; vx: number; vy: number }
   | null;
@@ -283,6 +284,7 @@ export class InkEngine {
     const { x, y, zoom: z } = this.view;
     this.world.style.transform = `translate(${-x * z}px, ${-y * z}px) scale(${z})`;
     this.applyBackground();
+    this.updateCursor();
     this.staticDirty = this.liveDirty = true;
     this.schedule();
     this.cb.onView({ ...this.view }, byUser);
@@ -294,8 +296,10 @@ export class InkEngine {
     const { x, y, zoom: z } = this.view;
     const bg = this.doc.background;
     const vp = this.viewport.style;
-    vp.setProperty('--page', this.doc.pageColor === 'dark' ? '#1f2328' : this.doc.pageColor === 'cream' ? '#fbf6e9' : '#ffffff');
-    const line = this.doc.pageColor === 'dark' ? 'rgba(140,170,220,0.22)' : 'rgba(80,130,200,0.22)';
+    const dark = isDarkPage(this.doc.pageColor);
+    vp.setProperty('--page', PAGE_COLORS[this.doc.pageColor]);
+    this.viewport.dataset.page = dark ? 'dark' : 'light';
+    const line = dark ? 'rgba(150,175,220,0.2)' : 'rgba(80,130,200,0.22)';
     const step = (bg === 'dots' ? 24 : 32) * z;
     if (bg === 'plain') {
       vp.backgroundImage = 'none';
@@ -367,8 +371,39 @@ export class InkEngine {
     }
     this.tool = t;
     this.viewport.dataset.tool = t.kind;
+    this.updateCursor();
     this.liveDirty = true;
     this.schedule();
+  }
+
+  private cursorKey = '';
+
+  /** OneNote-style cursor: a small dot in the pen's colour and size instead of a cross */
+  private updateCursor() {
+    const t = this.tool.kind;
+    let css: string;
+    if (t === 'pen' || t === 'highlighter' || t === 'shape') {
+      const pen = t === 'highlighter' ? this.tool.highlighter : this.tool.pen;
+      const color = displayColor(pen.color, this.pageColor);
+      const z = this.view.zoom;
+      const hl = t === 'highlighter';
+      const w = hl ? Math.max(4, Math.min(14, pen.width * z * 0.35)) : Math.max(3, Math.min(20, pen.width * z));
+      const h = hl ? Math.max(8, Math.min(30, pen.width * z)) : w;
+      const size = Math.ceil(Math.max(w, h)) + 4;
+      const key = `${t}|${color}|${w.toFixed(1)}|${h.toFixed(1)}|${this.pageColor}`;
+      if (key === this.cursorKey) return;
+      this.cursorKey = key;
+      const ring = isDarkPage(this.pageColor) ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.9)';
+      const shape = hl
+        ? `<rect x="${(size - w) / 2}" y="${(size - h) / 2}" width="${w}" height="${h}" rx="1.5" fill="${color}" fill-opacity="0.75" stroke="${ring}" stroke-width="1"/>`
+        : `<circle cx="${size / 2}" cy="${size / 2}" r="${w / 2}" fill="${color}" stroke="${ring}" stroke-width="1"/>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">${shape}</svg>`;
+      css = `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${size / 2} ${size / 2}, crosshair`;
+    } else {
+      this.cursorKey = t;
+      css = t === 'eraser' ? 'none' : t === 'text' ? 'text' : t === 'pan' ? 'grab' : 'default';
+    }
+    this.viewport.style.cursor = css;
   }
 
   private capture(id: number) {
@@ -465,10 +500,11 @@ export class InkEngine {
       case 'pen':
       case 'highlighter': {
         const s = kind === 'pen' ? this.tool.pen : this.tool.highlighter;
-        const pressure = e.pointerType === 'pen' && e.pressure > 0 && e.pressure !== 0.5;
+        const pressure = e.pointerType === 'pen';
         this.gesture = {
           kind: 'draw',
           id: e.pointerId,
+          pred: [],
           pts: [pp.x, pp.y, e.pressure || 0.5],
           style: kind === 'highlighter' ? 'highlighter' : s.style,
           color: s.color,
@@ -562,6 +598,13 @@ export class InkEngine {
           if (dx * dx + dy * dy < (0.35 / this.view.zoom) ** 2) continue;
           g.pts.push(q.x, q.y, ce.pressure || 0.5);
         }
+        // predicted points make the ink keep up with the pen tip (shown only while drawing)
+        g.pred = [];
+        const pred = typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : [];
+        for (const pe of pred.slice(0, 3)) {
+          const q = this.screenToPage(...xy(this.local(pe)));
+          g.pred.push(q.x, q.y, pe.pressure || g.pts[g.pts.length - 1]);
+        }
         this.liveDirty = true;
         break;
       }
@@ -599,6 +642,13 @@ export class InkEngine {
         this.moveItemsDom(g.dx, g.dy, 1);
         this.liveDirty = true;
         this.emitSelection();
+        break;
+      }
+      case 'width': {
+        const q = this.screenToPage(p.x, p.y);
+        g.w = Math.max(140, Math.min(2000, g.w0 + (q.x - g.sx)));
+        const el = this.world.querySelector<HTMLElement>(`[data-item="${CSS.escape(g.item)}"]`);
+        if (el) el.style.width = `${g.w}px`;
         break;
       }
       case 'scale': {
@@ -667,8 +717,18 @@ export class InkEngine {
         else {
           this.moveItemsDom(0, 0, 1);
           this.staticDirty = true;
+          g.tap?.();
+        }
+        // a block dragged by its handle while drawing does not stay selected
+        if (g.transient) this.clearSelection();
+        break;
+      case 'width': {
+        const it = this.items.find((i) => i.id === g.item);
+        if (it && Math.abs(g.w - it.w) > 0.5) {
+          this.commit(this.snap(), { strokes: this.strokes, items: this.items.map((i) => (i.id === g.item ? { ...i, w: g.w } : i)) });
         }
         break;
+      }
       case 'scale':
         this.transformSelection(0, 0, g.f, g.ax, g.ay);
         break;
@@ -904,6 +964,43 @@ export class InkEngine {
     this.liveDirty = true;
     this.schedule();
     this.emitSelection();
+  }
+
+  /**
+   * Start dragging a text box / verse block by its handle – works with every tool,
+   * so a verse can be moved without switching to the lasso. `onTap` runs if the
+   * handle is only tapped (not dragged).
+   */
+  beginItemDrag(e: PointerEvent, itemId: string, mode: 'move' | 'width', onTap?: () => void) {
+    const it = this.items.find((i) => i.id === itemId);
+    if (!it) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.textEditBefore?.id === itemId) {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      this.commitTextEdit();
+    }
+    const p = this.local(e);
+    const pp = this.screenToPage(p.x, p.y);
+    this.capture(e.pointerId);
+    if (mode === 'width') {
+      this.gesture = { kind: 'width', id: e.pointerId, item: itemId, sx: pp.x, w0: it.w, w: it.w };
+      return;
+    }
+    this.selectWith(new Set(), new Set([itemId]));
+    this.gesture = {
+      kind: 'move',
+      id: e.pointerId,
+      sx: pp.x,
+      sy: pp.y,
+      dx: 0,
+      dy: 0,
+      moved: false,
+      tap: onTap,
+      transient: this.tool.kind !== 'lasso',
+    };
+    this.staticDirty = true;
+    this.schedule();
   }
 
   /** select everything (Ctrl+A) */
@@ -1265,7 +1362,8 @@ export class InkEngine {
     const g = this.gesture;
     const page = this.pageColor;
     if (g?.kind === 'draw') {
-      const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: g.pressure, pts: g.pts }, false);
+      const pts = g.pred.length ? g.pts.concat(g.pred) : g.pts;
+      const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: g.pressure, pts }, false);
       drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, page);
     } else if (g?.kind === 'shape') {
       for (const s of this.shapeStrokes(g)) drawStroke(ctx, s, page);

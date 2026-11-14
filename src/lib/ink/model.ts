@@ -68,7 +68,7 @@ export interface Asset {
 }
 
 export type PageBackground = 'plain' | 'ruled' | 'grid' | 'dots';
-export type PageColor = 'white' | 'cream' | 'dark';
+export type PageColor = 'white' | 'cream' | 'dark' | 'black';
 
 export interface ViewState {
   x: number;

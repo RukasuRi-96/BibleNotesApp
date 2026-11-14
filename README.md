@@ -1,32 +1,35 @@
 # Bible Notes
 
-A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x64). You write with the Surface Pen on an endless note page, like OneNote, while a Bible panel on the side shows several translations in parallel, a Strong's dictionary and a concordance. A verse goes into your notes with one tap, or you can drag it there.
+A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x64). You write with the Surface Pen on an endless note page, like OneNote, while a Bible panel beside it shows several translations in parallel, a Strong's dictionary and a concordance. A verse goes into your notes with one tap, or you can drag it there. Notes can be copied or exported into OneNote.
 
 ![Bible Notes – handwritten notes next to KJV and NeÜ in parallel](docs/screenshot.png)
 
 ## Features
 
-**Notes (left side)**
+**Notes**
 - Pens with real pen pressure: ballpoint, fountain and pencil styles, any colour and size. Your pens are saved like a OneNote pen gallery.
+- Writes like OneNote: an even, smooth line with little lag. While the pen hovers you see a small dot in the pen's colour, not a cross.
 - Highlighters always sit *under* your ink.
 - Eraser: whole strokes or precise. The eraser on top of the Surface Pen just works.
 - Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.
 - Lasso selection: move, resize, recolour, copy, cut, duplicate and delete.
-- Typed text boxes with bold, italic, underline, lists, colours and highlighting.
+- Typed text boxes with bold, italic, underline, lists, colours and highlighting. Or just start typing anywhere.
 - Pictures: insert, paste or drag-and-drop. Large photos are shrunk automatically.
 - Zoom with Ctrl+wheel, pinch or the zoom buttons. One finger scrolls and two fingers zoom. Palm rejection ignores your hand while the pen is near the screen.
-- Ruled, grid, dotted or plain paper in white, cream or dark.
+- Ruled, grid, dotted or plain paper in white, cream, dark grey or **black**. On dark or black paper your ink and typed text are shown bright, as in OneNote: black becomes white, dark blue becomes light blue, and so on.
 - Unlimited undo/redo and automatic saving. You never press Save.
-- A library of notes and folders in the left sidebar.
+- A library of notes and folders in a sidebar.
+- **Export for OneNote:** copy the page as a picture (then Ctrl+V in OneNote), or save it as PDF or PNG. See below.
 
-**Bible (right side)**
+**Bible (left side, or right if you prefer)**
+- The ⇄ button moves the Bible to the other side. Another button hides the notes so the Bible fills the window.
 - Up to four panes, **side by side or stacked**, scrolling together.
 - Each pane can be a Bible version, a **dictionary / Strong's lexicon**, a **search / concordance** or a **commentary**.
 - Reads **MySword modules** (`.bbl.mybible`, `.dct.mybible`, `.cmt.mybible`), the free format of [mysword.info](https://mysword.info).
 - **Built-in MySword downloader** (📚 button): one tap installs NeÜ, NET, KJV with Strong's, Elberfelder, Luther and hundreds more.
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
 - Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation) or **Copy**. You can also drag verses into the note.
-- Inserted verse blocks keep their reference: tap it to jump back to that passage.
+- Inserted verse blocks can be **moved by dragging their reference bar**, even while the pen tool is selected. Drag the corner handle to make them wider. Tap the reference to jump back to that passage.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
 - Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
@@ -66,10 +69,26 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Change pen colour/size | Tap the selected pen again |
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
 | Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the corner handle to resize |
+| Move a verse block | Drag its blue reference bar (works with any tool). Drag the corner square to change its width |
+| Move a text box | With the Text or Lasso tool, drag the bar that appears above it |
 | Type | Text tool, then tap where you want to type – or simply start typing on the keyboard |
 | Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |
 | Undo / redo | Ctrl+Z / Ctrl+Y or the arrows at the top |
 | Shortcuts | Ctrl+N new note · Ctrl+S save now · Ctrl+A select all · Del delete selection · Esc leave a text box · Ctrl+Home top of page |
+
+## Getting notes into OneNote
+
+Open the **Export** button (share icon, top right of the notes):
+
+| Option | Then in OneNote |
+|---|---|
+| **Copy page as picture** | Click where it should go and press **Ctrl+V** |
+| **Save as PDF…** | **Insert → File Printout** and pick the PDF. OneNote shows it as one long page you can write on, and it makes the text searchable |
+| **Save as picture (PNG)…** | **Insert → Pictures**, or drag the file in |
+
+On dark or black paper, *Export on white paper* (on by default) prints the note in normal colours. Untick it to keep the black look.
+
+Real two-way sync with OneNote is not built in. It would go through Microsoft's online OneNote service (Microsoft Graph), which needs a sign-in and an app registration with Microsoft. It can be added later: one-way "Send to OneNote" is the realistic first step.
 
 ## Where your files are
 

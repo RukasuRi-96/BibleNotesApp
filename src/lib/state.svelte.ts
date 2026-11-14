@@ -33,6 +33,10 @@ export interface Prefs {
   theme: 'system' | 'light' | 'dark';
   sidebarOpen: boolean;
   bibleOpen: boolean;
+  /** which side of the window the Bible is on */
+  biblePosition: 'left' | 'right';
+  /** notes column visible (hide it to read the Bible full-width) */
+  notesOpen: boolean;
   bibleWidth: number;
   pens: PenPreset[];
   activePen: number;
@@ -69,6 +73,8 @@ const DEFAULTS: Prefs = {
   theme: 'system',
   sidebarOpen: true,
   bibleOpen: true,
+  biblePosition: 'left',
+  notesOpen: true,
   bibleWidth: 520,
   pens: [
     { style: 'ballpoint', color: '#1b1b1b', width: 2.2 },

@@ -6,13 +6,17 @@
   import { prefs } from '../state.svelte';
   import type { PenPreset } from '../state.svelte';
   import type { ShapeKind, ToolKind } from '../ink/engine';
-  import type { PenStyle } from '../ink/model';
+  import type { PageColor, PenStyle } from '../ink/model';
+  import { displayColor } from '../ink/render';
 
   interface Props {
     textFocused: boolean;
+    pageColor: PageColor;
     onInsertImage: () => void;
   }
-  let { textFocused, onInsertImage }: Props = $props();
+  let { textFocused, pageColor, onInsertImage }: Props = $props();
+  /** pen colours as they appear on the current paper (bright on black paper) */
+  const shown = (c: string) => displayColor(c, pageColor);
 
   let menu = $state<string | null>(null);
   let pos = $state({ left: 0, top: 0 });
@@ -123,7 +127,7 @@
         data-menu
         onclick={(e) => pickPen(i, e)}
       >
-        <span class="dot" style="background:{p.color}; width:{dotSize(p)}px; height:{dotSize(p)}px"></span>
+        <span class="dot" style="background:{shown(p.color)}; width:{dotSize(p)}px; height:{dotSize(p)}px"></span>
       </button>
     {/each}
     <button class="add" title="Add a pen" data-menu onclick={addPen}><Plus size={16} /></button>
@@ -136,7 +140,7 @@
         data-menu
         onclick={(e) => pickHighlighter(i, e)}
       >
-        <Highlighter size={18} color={h.color} strokeWidth={2.4} />
+        <Highlighter size={18} color={shown(h.color)} strokeWidth={2.4} />
       </button>
     {/each}
     <span class="sep"></span>
@@ -195,7 +199,7 @@
       </div>
       <div class="colors">
         {#each COLORS as c (c)}
-          <button class="color" class:on={pen.color === c} style="--c:{c}" aria-label={c} onclick={() => (pen.color = c)}></button>
+          <button class="color" class:on={pen.color === c} style="--c:{shown(c)}" aria-label={c} onclick={() => (pen.color = c)}></button>
         {/each}
         <label class="color custom" title="Custom colour"><input type="color" bind:value={pen.color} /></label>
       </div>

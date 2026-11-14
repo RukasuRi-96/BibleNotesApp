@@ -22,6 +22,8 @@ interface Transport {
   importModule(name: string, bytes: Uint8Array): Promise<ModuleInfo[]>;
   openFolder(which: 'modules' | 'notes'): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** ask where to save and write the file; false if the user cancelled */
+  saveExport(defaultName: string, bytes: Uint8Array, kind: 'pdf' | 'png'): Promise<boolean>;
 }
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -53,6 +55,17 @@ class TauriTransport implements Transport {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const r = await open({ directory: true, multiple: false });
     return typeof r === 'string' ? r : null;
+  }
+  async saveExport(defaultName: string, bytes: Uint8Array, kind: 'pdf' | 'png') {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const path = await save({
+      defaultPath: defaultName,
+      filters: [kind === 'pdf' ? { name: 'PDF document', extensions: ['pdf'] } : { name: 'PNG picture', extensions: ['png'] }],
+    });
+    if (!path) return false;
+    const invoke = await this.invokeP;
+    await invoke('export_save', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
+    return true;
   }
 }
 
@@ -91,6 +104,16 @@ class HttpTransport implements Transport {
   async pickFolder() {
     return prompt('Folder path for your notes:');
   }
+  async saveExport(defaultName: string, bytes: Uint8Array, kind: 'pdf' | 'png') {
+    // browser: a normal download
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: kind === 'pdf' ? 'application/pdf' : 'image/png' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = defaultName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
+  }
 }
 
 const t: Transport = isTauri ? new TauriTransport() : new HttpTransport();
@@ -126,6 +149,7 @@ export const api = {
   onlineGet: (service: 'esv' | 'youversion' | 'mysword' | 'netbible', url: string) =>
     t.call<string>('online_get', { service, url }),
   openFolder: (which: 'modules' | 'notes') => t.openFolder(which),
+  saveExport: (name: string, bytes: Uint8Array, kind: 'pdf' | 'png') => t.saveExport(name, bytes, kind),
   pickFolder: () => t.pickFolder(),
 };
 

@@ -10,14 +10,17 @@ interface StyleDef {
   alpha: number;
 }
 
+// Tuned to feel like OneNote: little lag (low streamline), smooth curves, and a
+// gentle pressure response so normal handwriting keeps an even, solid line.
+const easeOut = (t: number) => Math.sin((t * Math.PI) / 2);
 const STYLES: Record<PenStyle, StyleDef> = {
-  ballpoint: { opts: { thinning: 0.5, smoothing: 0.55, streamline: 0.38 }, alpha: 1 },
+  ballpoint: { opts: { thinning: 0.32, smoothing: 0.62, streamline: 0.2, easing: easeOut }, alpha: 1 },
   fountain: {
-    opts: { thinning: 0.8, smoothing: 0.6, streamline: 0.42, start: { taper: 4 }, end: { taper: 6 } },
+    opts: { thinning: 0.68, smoothing: 0.62, streamline: 0.24, start: { taper: 3 }, end: { taper: 5 } },
     alpha: 1,
   },
-  pencil: { opts: { thinning: 0.2, smoothing: 0.4, streamline: 0.3 }, alpha: 0.82 },
-  highlighter: { opts: { thinning: 0, smoothing: 0.6, streamline: 0.5 }, alpha: 0.36 },
+  pencil: { opts: { thinning: 0.15, smoothing: 0.5, streamline: 0.2, easing: easeOut }, alpha: 0.82 },
+  highlighter: { opts: { thinning: 0, smoothing: 0.6, streamline: 0.32 }, alpha: 0.36 },
 };
 
 export function styleAlpha(style: PenStyle) {
@@ -81,18 +84,61 @@ export function strokePath(s: Stroke): Path2D {
   return p;
 }
 
-function luminance(hex: string) {
-  const n = parseInt(hex.slice(1), 16);
-  const r = (n >> 16) & 255,
-    g = (n >> 8) & 255,
-    b = n & 255;
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+export const PAGE_COLORS: Record<PageColor, string> = {
+  white: '#ffffff',
+  cream: '#fbf6e9',
+  dark: '#25282d',
+  black: '#000000',
+};
+
+export function isDarkPage(page: PageColor) {
+  return page === 'dark' || page === 'black';
 }
 
-/** On a dark page, black ink is shown light so it stays readable. */
+function hexToHsl(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1, 7), 16) || 0;
+  const r = ((n >> 16) & 255) / 255,
+    g = ((n >> 8) & 255) / 255,
+    b = (n & 255) / 255;
+  const max = Math.max(r, g, b),
+    min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h /= 6;
+  return [h, s, l];
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const f = (n: number) => {
+    const k = (n + h * 12) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(c * 255)
+      .toString(16)
+      .padStart(2, '0');
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+
+const brightCache = new Map<string, string>();
+
+/**
+ * On dark or black paper, ink is shown bright (like OneNote): dark colours keep
+ * their hue but get light, black becomes white. Light colours stay as they are.
+ */
 export function displayColor(color: string, page: PageColor) {
-  if (page === 'dark' && luminance(color) < 0.22) return '#ececec';
-  return color;
+  if (!isDarkPage(page)) return color;
+  let c = brightCache.get(color);
+  if (!c) {
+    const [h, sat, l] = hexToHsl(color);
+    const L = 0.64;
+    c = l >= L ? color : hslToHex(h, Math.min(1, sat * 1.05), L + (L - l) * 0.5);
+    brightCache.set(color, c);
+  }
+  return c;
 }
 
 export function drawPath(
@@ -102,7 +148,8 @@ export function drawPath(
   page: PageColor,
 ) {
   const color = displayColor(s.color, page);
-  ctx.globalAlpha = STYLES[s.style].alpha;
+  // highlighters need a bit more strength to show on dark paper
+  ctx.globalAlpha = s.style === 'highlighter' && isDarkPage(page) ? 0.5 : STYLES[s.style].alpha;
   if (s.shape) {
     ctx.strokeStyle = color;
     ctx.lineWidth = s.width;

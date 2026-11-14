@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PanelLeft, Undo2, Redo2, BookOpen, Settings, Library, FileText } from '@lucide/svelte';
+  import { PanelLeft, Undo2, Redo2, BookOpen, Settings, Library, FileText, Share, ClipboardCopy, FileDown, ImageDown } from '@lucide/svelte';
   import { app, prefs } from '../state.svelte';
   import { current, renameCurrent } from '../notes/session.svelte';
   import type { PageBackground, PageColor } from '../ink/model';
@@ -12,8 +12,23 @@
     onUndo: () => void;
     onRedo: () => void;
     onPageStyle: (bg: PageBackground, color: PageColor) => void;
+    onExport: (kind: 'copy' | 'pdf' | 'png', whitePaper: boolean) => Promise<void>;
   }
-  let { canUndo, canRedo, pageBackground, pageColor, onUndo, onRedo, onPageStyle }: Props = $props();
+  let { canUndo, canRedo, pageBackground, pageColor, onUndo, onRedo, onPageStyle, onExport }: Props = $props();
+  let exportMenu = $state(false);
+  let whitePaper = $state(true);
+  let exporting = $state(false);
+  const darkPaper = $derived(pageColor === 'dark' || pageColor === 'black');
+
+  async function runExport(kind: 'copy' | 'pdf' | 'png') {
+    exporting = true;
+    try {
+      await onExport(kind, darkPaper && whitePaper);
+      exportMenu = false;
+    } finally {
+      exporting = false;
+    }
+  }
 
   let titleValue = $state('');
   let pageMenu = $state(false);
@@ -34,6 +49,7 @@
 
   function onWindowDown(e: PointerEvent) {
     if (pageMenu && !(e.target as HTMLElement).closest('.pagemenu, [data-pagemenu]')) pageMenu = false;
+    if (exportMenu && !(e.target as HTMLElement).closest('.exportmenu, [data-exportmenu]')) exportMenu = false;
   }
 </script>
 
@@ -73,7 +89,7 @@
         </div>
         <div class="label">Paper</div>
         <div class="row">
-          {#each [['white', 'White'], ['cream', 'Cream'], ['dark', 'Dark']] as [id, label] (id)}
+          {#each [['white', 'White'], ['cream', 'Cream'], ['dark', 'Dark grey'], ['black', 'Black']] as [id, label] (id)}
             <button class="chip" class:on={pageColor === id} onclick={() => onPageStyle(pageBackground, id as PageColor)}>{label}</button>
           {/each}
         </div>
@@ -88,6 +104,29 @@
           />
           Use for new notes
         </label>
+      </div>
+    {/if}
+  </div>
+  <div class="anchor">
+    <button title="Export – to OneNote, PDF or picture" data-exportmenu onclick={() => (exportMenu = !exportMenu)}><Share size={20} /></button>
+    {#if exportMenu}
+      <div class="pagemenu exportmenu">
+        <button class="item" disabled={exporting} onclick={() => runExport('copy')}>
+          <ClipboardCopy size={18} />
+          <span><b>Copy page as picture</b><small>Then in OneNote press Ctrl+V</small></span>
+        </button>
+        <button class="item" disabled={exporting} onclick={() => runExport('pdf')}>
+          <FileDown size={18} />
+          <span><b>Save as PDF…</b><small>OneNote: Insert → File Printout – you can write on it</small></span>
+        </button>
+        <button class="item" disabled={exporting} onclick={() => runExport('png')}>
+          <ImageDown size={18} />
+          <span><b>Save as picture (PNG)…</b><small>For OneNote, email or printing</small></span>
+        </button>
+        {#if darkPaper}
+          <label class="check"><input type="checkbox" bind:checked={whitePaper} /> Export on white paper</label>
+        {/if}
+        {#if exporting}<p class="busy">Preparing…</p>{/if}
       </div>
     {/if}
   </div>
@@ -205,7 +244,35 @@
   .chip.on {
     box-shadow: inset 0 0 0 1.5px var(--accent);
   }
+  .exportmenu {
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .exportmenu .item {
+    justify-content: flex-start;
+    gap: 12px;
+    height: auto;
+    padding: 9px 10px;
+    text-align: left;
+  }
+  .exportmenu .item span {
+    display: flex;
+    flex-direction: column;
+    font-size: 14px;
+  }
+  .exportmenu small {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .busy {
+    margin: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
   .check {
+    padding: 6px 10px 2px;
     display: flex;
     gap: 8px;
     align-items: center;

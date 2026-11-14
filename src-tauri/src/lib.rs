@@ -41,6 +41,17 @@ fn module_import(state: State<'_, AppState>, request: Request<'_>) -> Result<Val
     state.0.import_module(&header(&request, "x-name")?, raw_body(&request)?)
 }
 
+/// Save an exported note (PDF / PNG) to the path the user picked in the Save dialog.
+#[tauri::command(async)]
+fn export_save(request: Request<'_>) -> Result<(), String> {
+    let path = std::path::PathBuf::from(header(&request, "x-path")?);
+    let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+    if !path.is_absolute() || !matches!(ext.as_deref(), Some("pdf") | Some("png")) {
+        return Err("Only PDF or PNG files can be exported.".into());
+    }
+    std::fs::write(&path, raw_body(&request)?).map_err(|e| e.to_string())
+}
+
 /// Open the notes or modules folder in Explorer.
 #[tauri::command(async)]
 fn open_folder(state: State<'_, AppState>, which: String) -> Result<(), String> {
@@ -78,7 +89,7 @@ pub fn run() {
             app.manage(AppState(core));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, note_read, note_write, module_import, open_folder])
+        .invoke_handler(tauri::generate_handler![api, note_read, note_write, module_import, open_folder, export_save])
         .run(tauri::generate_context!())
         .expect("error while running Bible Notes");
 }

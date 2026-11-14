@@ -8,11 +8,12 @@
   import BiblePanel from './lib/components/BiblePanel.svelte';
   import ModulesDialog from './lib/components/ModulesDialog.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
-  import { app, prefs, toasts } from './lib/state.svelte';
-  import { api, isTauri } from './lib/backend';
+  import { app, prefs, toast, toasts } from './lib/state.svelte';
+  import { api, errorText, isTauri } from './lib/backend';
+  import { copyNoteAsPicture, notePdf, notePng } from './lib/notes/export';
   import type { InkEngine, ToolState } from './lib/ink/engine';
   import type { PageBackground, PageColor, ViewState } from './lib/ink/model';
-  import { current, flushSave, markViewDirty, newNote, restoreSession } from './lib/notes/session.svelte';
+  import { current, flushSave, markViewDirty, newNote, restoreSession, sanitizeTitle } from './lib/notes/session.svelte';
   import { loadModules } from './lib/bible/modules';
   import { setEsvAvailable } from './lib/bible/source';
 
@@ -130,6 +131,27 @@
     else engine.zoomBy(f);
   }
 
+  async function exportNote(kind: 'copy' | 'pdf' | 'png', whitePaper: boolean) {
+    if (!engine) return;
+    const doc = engine.snapshotDoc();
+    doc.title = current.title;
+    const name = sanitizeTitle(current.title) || 'Bible Notes';
+    try {
+      if (kind === 'copy') {
+        await copyNoteAsPicture(doc, { whitePaper });
+        toast('Copied. In OneNote, click where it should go and press Ctrl+V.', 'info', 6000);
+      } else if (kind === 'pdf') {
+        const bytes = await notePdf(doc, { whitePaper });
+        if (await api.saveExport(`${name}.pdf`, bytes, 'pdf')) toast('PDF saved. In OneNote: Insert → File Printout.', 'info', 6000);
+      } else {
+        const blob = await notePng(doc, { whitePaper });
+        if (await api.saveExport(`${name}.png`, new Uint8Array(await blob.arrayBuffer()), 'png')) toast('Picture saved.');
+      }
+    } catch (e) {
+      toast(`Export failed: ${errorText(e)}`, 'error', 7000);
+    }
+  }
+
   function setPageStyle(bg: PageBackground, color: PageColor) {
     engine?.setPageStyle(bg, color);
     pageBackground = bg;
@@ -213,10 +235,13 @@
     const el = e.currentTarget as HTMLElement;
     el.setPointerCapture(e.pointerId);
     const move = (ev: PointerEvent) => {
+      const right = prefs.biblePosition === 'right';
       if (portrait) {
-        prefs.bibleWidth = Math.min(window.innerHeight * 0.75, Math.max(220, window.innerHeight - ev.clientY));
+        const h = right ? window.innerHeight - ev.clientY : ev.clientY;
+        prefs.bibleWidth = Math.min(window.innerHeight * 0.75, Math.max(220, h));
       } else {
-        prefs.bibleWidth = Math.min(window.innerWidth * 0.7, Math.max(300, window.innerWidth - ev.clientX));
+        const w = right ? window.innerWidth - ev.clientX : ev.clientX;
+        prefs.bibleWidth = Math.min(window.innerWidth * 0.7, Math.max(300, w));
       }
     };
     const up = () => {
@@ -231,49 +256,59 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app" class:portrait>
-  {#if prefs.sidebarOpen && !portrait}
-    <Sidebar />
-  {/if}
-  <main class="notes">
-    <AppBar
-      {canUndo}
-      {canRedo}
-      {pageBackground}
-      {pageColor}
-      onUndo={() => engine?.undo()}
-      onRedo={() => engine?.redo()}
-      onPageStyle={setPageStyle}
-    />
-    <Toolbar {textFocused} onInsertImage={() => imageInput.click()} />
-    <div class="canvaswrap">
-      <NoteView
-        bind:this={noteView}
-        {tool}
-        onView={(v: ViewState, byUser: boolean) => {
-          zoom = v.zoom;
-          if (engine && byUser) markViewDirty();
-        }}
-        onHistory={(u, r) => {
-          canUndo = u;
-          canRedo = r;
-        }}
-        onReady={onEngineReady}
-        onTextFocus={(f) => (textFocused = f)}
-      />
-      <div class="zoombox no-ink">
-        <button title="Zoom out (Ctrl+−)" onclick={() => onZoom(1 / 1.2)}><ZoomOut size={18} /></button>
-        <button class="pct" title="Reset zoom (Ctrl+0)" onclick={() => onZoom('reset')}>{Math.round(zoom * 100)}%</button>
-        <button title="Zoom in (Ctrl++)" onclick={() => onZoom(1.2)}><ZoomIn size={18} /></button>
-      </div>
-    </div>
-  </main>
-  {#if prefs.bibleOpen}
-    <div class="splitter" role="separator" aria-orientation={portrait ? 'horizontal' : 'vertical'} onpointerdown={startSplit}></div>
-    <div class="biblewrap" style={portrait ? `height:${Math.min(prefs.bibleWidth, 700)}px` : `width:${prefs.bibleWidth}px`}>
+<div class="app" class:portrait class:bible-right={prefs.biblePosition === 'right'}>
+  {#if prefs.bibleOpen || !prefs.notesOpen}
+    <div
+      class="biblewrap"
+      class:full={!prefs.notesOpen}
+      style={!prefs.notesOpen ? '' : portrait ? `height:${Math.min(prefs.bibleWidth, 700)}px` : `width:${prefs.bibleWidth}px`}
+    >
       <BiblePanel />
     </div>
+    {#if prefs.notesOpen}
+      <div class="splitter" role="separator" aria-orientation={portrait ? 'horizontal' : 'vertical'} onpointerdown={startSplit}></div>
+    {/if}
   {/if}
+  <!-- the notes stay mounted when hidden, so nothing is lost -->
+  <div class="notescol" class:hidden={!prefs.notesOpen}>
+    {#if prefs.sidebarOpen && !portrait}
+      <Sidebar />
+    {/if}
+    <main class="notes">
+      <AppBar
+        {canUndo}
+        {canRedo}
+        {pageBackground}
+        {pageColor}
+        onUndo={() => engine?.undo()}
+        onRedo={() => engine?.redo()}
+        onPageStyle={setPageStyle}
+        onExport={exportNote}
+      />
+      <Toolbar {textFocused} {pageColor} onInsertImage={() => imageInput.click()} />
+      <div class="canvaswrap">
+        <NoteView
+          bind:this={noteView}
+          {tool}
+          onView={(v: ViewState, byUser: boolean) => {
+            zoom = v.zoom;
+            if (engine && byUser) markViewDirty();
+          }}
+          onHistory={(u, r) => {
+            canUndo = u;
+            canRedo = r;
+          }}
+          onReady={onEngineReady}
+          onTextFocus={(f) => (textFocused = f)}
+        />
+        <div class="zoombox no-ink">
+          <button title="Zoom out (Ctrl+−)" onclick={() => onZoom(1 / 1.2)}><ZoomOut size={18} /></button>
+          <button class="pct" title="Reset zoom (Ctrl+0)" onclick={() => onZoom('reset')}>{Math.round(zoom * 100)}%</button>
+          <button title="Zoom in (Ctrl++)" onclick={() => onZoom(1.2)}><ZoomIn size={18} /></button>
+        </div>
+      </div>
+    </main>
+  </div>
 </div>
 
 <input
@@ -307,8 +342,23 @@
     width: 100vw;
     overflow: hidden;
   }
+  .app.bible-right {
+    flex-direction: row-reverse;
+  }
   .app.portrait {
     flex-direction: column;
+  }
+  .app.portrait.bible-right {
+    flex-direction: column-reverse;
+  }
+  .notescol {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
+  .notescol.hidden {
+    display: none;
   }
   .notes {
     flex: 1;
@@ -376,6 +426,9 @@
     min-height: 0;
   }
   .biblewrap > :global(*) {
+    flex: 1;
+  }
+  .biblewrap.full {
     flex: 1;
   }
   .toasts {

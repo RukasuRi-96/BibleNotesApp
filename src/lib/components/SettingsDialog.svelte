@@ -120,6 +120,18 @@
       </section>
 
       <section>
+        <h3>Layout</h3>
+        <label class="row">
+          Bible panel:
+          <select bind:value={prefs.biblePosition}>
+            <option value="left">Left side</option>
+            <option value="right">Right side</option>
+          </select>
+        </label>
+        <label class="row"><input type="checkbox" bind:checked={prefs.notesOpen} /> Show the notes column</label>
+      </section>
+
+      <section>
         <h3>Appearance</h3>
         <label class="row">
           Theme:

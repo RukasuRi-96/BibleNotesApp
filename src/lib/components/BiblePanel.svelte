@@ -1,7 +1,8 @@
 <script lang="ts">
   import {
     ChevronLeft, ChevronRight, Columns2, Rows2, Plus, X, Link, Unlink, AArrowDown, AArrowUp, Hash, NotebookPen, Copy,
-    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote,
+    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote, ArrowLeftRight, PanelRightClose, PanelLeftClose,
+    PanelRightOpen, PanelLeftOpen,
   } from '@lucide/svelte';
   import BibleText, { type WordMenu } from './BibleText.svelte';
   import DictPane from './DictPane.svelte';
@@ -323,6 +324,23 @@
       <button class:on={B.strongs} title="Show Strong’s numbers" onclick={() => (B.strongs = !B.strongs)}><Hash size={18} /></button>
       <button title="Smaller text" onclick={() => (B.fontSize = Math.max(12, B.fontSize - 1))}><AArrowDown size={18} /></button>
       <button title="Larger text" onclick={() => (B.fontSize = Math.min(30, B.fontSize + 1))}><AArrowUp size={18} /></button>
+      <span class="spacer"></span>
+      <button
+        title={prefs.biblePosition === 'left' ? 'Move the Bible to the right side' : 'Move the Bible to the left side'}
+        onclick={() => (prefs.biblePosition = prefs.biblePosition === 'left' ? 'right' : 'left')}
+      >
+        <ArrowLeftRight size={18} />
+      </button>
+      {#if prefs.notesOpen}
+        <button title="Hide the notes – read the Bible full width" onclick={() => (prefs.notesOpen = false)}>
+          {#if prefs.biblePosition === 'left'}<PanelRightClose size={18} />{:else}<PanelLeftClose size={18} />{/if}
+        </button>
+      {:else}
+        <button class="shownotes" title="Show the notes again" onclick={() => (prefs.notesOpen = true)}>
+          {#if prefs.biblePosition === 'left'}<PanelRightOpen size={18} />{:else}<PanelLeftOpen size={18} />{/if}
+          Notes
+        </button>
+      {/if}
       <div class="anchor">
         <button data-viewmenu title="Display options" onclick={() => (viewMenu = !viewMenu)}><SlidersHorizontal size={18} /></button>
         {#if viewMenu}
@@ -527,6 +545,14 @@
   }
   .anchor {
     position: relative;
+  }
+  .spacer {
+    flex: 1;
+  }
+  .shownotes {
+    background: var(--accent) !important;
+    color: #fff !important;
+    padding: 0 10px !important;
   }
   .menu {
     position: absolute;
