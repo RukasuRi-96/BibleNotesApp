@@ -114,7 +114,7 @@ For a future Android version, signing in to Nextcloud directly from the app (Web
 
 - Notes: `Documents\Bible Notes\Notes\*.bnote`. You can change this in Settings, for example to a OneDrive folder for backup and sync.
 - Bible modules: `Documents\Bible Notes\Modules`. You can also copy MySword files there yourself.
-- Deleted notes are kept in a "Deleted notes" folder in the app's data folder (`%APPDATA%\\app.biblenotes.desktop`), outside the notes folder.
+- Deleted notes are kept in a "Deleted notes" folder in the app's data folder (`%APPDATA%\app.biblenotes.desktop`), outside the notes folder.
 
 A `.bnote` file is a small ZIP containing `note.json` (text, verses, layout), `ink.bin` (compact binary pen strokes) and any pictures. A full page of handwriting is usually only a few kilobytes. See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). The format is designed so a future Android version can read and write the same files.
 
