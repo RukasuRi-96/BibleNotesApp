@@ -44,6 +44,8 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - **YouVersion (bible.com)** versions online with a YouVersion Platform app key. Example: *Hoffnung für alle*, if YouVersion licenses it to your key.
 
 **Light on the Surface**
+- Moving and zooming the page only slides the already-drawn picture (done by the graphics chip). The ink is redrawn sharp once the page stops. That keeps scrolling smooth on battery too.
+- While you write, the app draws once per screen frame. Windows draws the newest bit of ink at the pen tip in between.
 - Built with [Tauri](https://tauri.app): it uses Windows' own WebView2 and a small Rust core instead of a bundled browser. The installer is about 10 MB, and the app uses much less memory than Electron apps.
 - No animations or background polling. The screen is only redrawn while you draw, scroll or type.
 - Bible modules are read straight from disk (SQLite) instead of being loaded into memory.
@@ -96,11 +98,23 @@ On dark or black paper, *Export on white paper* (on by default) prints the note 
 
 Real two-way sync with OneNote is not built in. It would go through Microsoft's online OneNote service (Microsoft Graph), which needs a sign-in and an app registration with Microsoft. It can be added later: one-way "Send to OneNote" is the realistic first step.
 
+## Syncing with Nextcloud (or OneDrive)
+
+Point the notes folder (Settings → Notes folder) at a folder inside your **Nextcloud desktop client's** sync folder. That is the recommended setup on Windows: the Nextcloud client syncs in the background, works offline (e.g. in church without Wi-Fi) and uploads when you're back online. The app works together with it:
+
+- Notes that arrive from another device appear in *My notes* by themselves. The app watches the folder, without polling, so it costs no battery.
+- If the open note was changed on another device, it is reloaded with a short notice, as long as you haven't edited it here meanwhile.
+- If the same note was edited in two places, **both are kept**. Your version is saved as "Title (edited on this device …)". Nothing is overwritten.
+- Temporary save files use names that Nextcloud ignores, so half-written files are never uploaded.
+- Deleted notes are kept in "Deleted notes" on this device, outside the synced folder, so they are not uploaded again. Nextcloud also keeps its own deleted-files bin on the server.
+
+For a future Android version, signing in to Nextcloud directly from the app (WebDAV with an app password) is the plan. Android's Nextcloud app doesn't keep a folder two-way in sync. The `.bnote` format already suits this: one small file per note.
+
 ## Where your files are
 
 - Notes: `Documents\Bible Notes\Notes\*.bnote`. You can change this in Settings, for example to a OneDrive folder for backup and sync.
 - Bible modules: `Documents\Bible Notes\Modules`. You can also copy MySword files there yourself.
-- Deleted notes go to a `.trash` folder inside the notes folder.
+- Deleted notes are kept in a "Deleted notes" folder in the app's data folder (`%APPDATA%\\app.biblenotes.desktop`), outside the notes folder.
 
 A `.bnote` file is a small ZIP containing `note.json` (text, verses, layout), `ink.bin` (compact binary pen strokes) and any pictures. A full page of handwriting is usually only a few kilobytes. See [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md). The format is designed so a future Android version can read and write the same files.
 

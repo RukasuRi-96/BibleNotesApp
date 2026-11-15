@@ -3,6 +3,7 @@
 // (crates/devserver) over HTTP. Both run the exact same Rust code.
 
 import type {
+  FileStat,
   BookChapters,
   CommentaryEntry,
   DictEntry,
@@ -18,10 +19,13 @@ import type {
 interface Transport {
   call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   readNote(path: string): Promise<Uint8Array>;
-  writeNote(path: string, bytes: Uint8Array): Promise<void>;
+  writeNote(path: string, bytes: Uint8Array): Promise<FileStat>;
   importModule(name: string, bytes: Uint8Array): Promise<ModuleInfo[]>;
   openFolder(which: 'modules' | 'notes'): Promise<void>;
   pickFolder(): Promise<string | null>;
+  /** start watching the notes folder for changes made by a sync service */
+  watchNotes(): Promise<void>;
+  onNotesChanged(cb: () => void): Promise<() => void>;
   /** ask where to save and write the file; false if the user cancelled */
   saveExport(defaultName: string, bytes: Uint8Array, kind: 'pdf' | 'png'): Promise<boolean>;
 }
@@ -39,9 +43,17 @@ class TauriTransport implements Transport {
     const buf = await invoke<ArrayBuffer>('note_read', { path });
     return new Uint8Array(buf);
   }
-  async writeNote(path: string, bytes: Uint8Array): Promise<void> {
+  async writeNote(path: string, bytes: Uint8Array): Promise<FileStat> {
     const invoke = await this.invokeP;
-    await invoke('note_write', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
+    return invoke<FileStat>('note_write', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
+  }
+  async watchNotes() {
+    const invoke = await this.invokeP;
+    await invoke('watch_notes');
+  }
+  async onNotesChanged(cb: () => void) {
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen('notes-changed', () => cb());
   }
   async importModule(name: string, bytes: Uint8Array): Promise<ModuleInfo[]> {
     const invoke = await this.invokeP;
@@ -92,7 +104,14 @@ class HttpTransport implements Transport {
     return new Uint8Array(await r.arrayBuffer());
   }
   async writeNote(path: string, bytes: Uint8Array) {
-    await this.check(await fetch(`/api/note?path=${encodeURIComponent(path)}`, { method: 'PUT', body: bytes as BodyInit }));
+    const r = await this.check(await fetch(`/api/note?path=${encodeURIComponent(path)}`, { method: 'PUT', body: bytes as BodyInit }));
+    return (await r.json()) as FileStat;
+  }
+  async watchNotes() {
+    /* the browser version checks for changes when the window gets focus */
+  }
+  async onNotesChanged() {
+    return () => {};
   }
   async importModule(name: string, bytes: Uint8Array) {
     const r = await this.check(await fetch(`/api/module?name=${encodeURIComponent(name)}`, { method: 'PUT', body: bytes as BodyInit }));
@@ -143,6 +162,9 @@ export const api = {
   noteDelete: (path: string) => t.call<null>('note_delete', { path }),
   noteUniquePath: (folder: string, title: string) => t.call<string>('note_unique_path', { folder, title }),
   noteExists: (path: string) => t.call<boolean>('note_exists', { path }),
+  noteStat: (path: string) => t.call<FileStat | null>('note_stat', { path }),
+  watchNotes: () => t.watchNotes(),
+  onNotesChanged: (cb: () => void) => t.onNotesChanged(cb),
   // settings & misc
   settings: () => t.call<Settings>('settings_get'),
   saveSettings: (settings: Settings) => t.call<null>('settings_set', { settings }),

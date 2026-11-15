@@ -94,6 +94,8 @@ type Gesture =
       boxN: number;
       /** the newest raw pen position (x, y, pressure): the ink always reaches all the way to the pen */
       tail: number[] | null;
+      /** new samples not drawn yet */
+      dirty: boolean;
       style: PenStyle;
       color: string;
       width: number;
@@ -148,6 +150,15 @@ export class InkEngine {
   private lastInsert: { id: string; at: number } | null = null;
   private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
   private lastInput = 0;
+  /** extra area (CSS px) rendered around the viewport, so panning can just slide the picture */
+  private margin = 0;
+  /** the view the static (ink) layer was last rendered for */
+  private rv: ViewState = { x: 0, y: 0, zoom: 1 };
+  private settleTimer = 0;
+  /** page lines / dots: a separate layer that only slides (no repaint) while panning */
+  private bg: HTMLDivElement;
+  private liveHasContent = false;
+  private bgKey = '';
   /** Windows/Edge "delegated ink trail": the OS draws the newest bit of ink right at the pen tip */
   private inkPresenter: InkPresenterLike | null = null;
   private ro: ResizeObserver;
@@ -172,6 +183,11 @@ export class InkEngine {
       ?.requestPresenter({ presentationArea: viewport })
       .then((p) => (this.inkPresenter = p))
       .catch(() => {});
+    this.bg = document.createElement('div');
+    this.bg.className = 'page-lines';
+    Object.assign(this.bg.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', willChange: 'transform', transformOrigin: '0 0' });
+    viewport.prepend(this.bg);
+    Object.assign(staticCanvas.style, { willChange: 'transform', transformOrigin: '0 0' });
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(viewport);
     const on = <K extends keyof HTMLElementEventMap>(t: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
@@ -227,6 +243,7 @@ export class InkEngine {
     this.cb.onItems(this.items);
     this.cb.onSelection(null);
     this.cb.onHistory(false, false);
+    this.staticDirty = true; // a different note: draw its ink (not just slide the old picture)
     this.applyView(false);
   }
 
@@ -243,6 +260,7 @@ export class InkEngine {
   setPageStyle(background: NoteDoc['background'], pageColor: NoteDoc['pageColor']) {
     this.doc.background = background;
     this.doc.pageColor = pageColor;
+    this.staticDirty = true; // ink colours depend on the paper
     this.applyView();
     this.cb.onChange();
   }
@@ -303,12 +321,19 @@ export class InkEngine {
     this.dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.w = Math.max(1, Math.round(r.width));
     this.h = Math.max(1, Math.round(r.height));
-    for (const c of [this.staticCanvas, this.liveCanvas]) {
-      c.width = Math.round(this.w * this.dpr);
-      c.height = Math.round(this.h * this.dpr);
-      c.style.width = `${this.w}px`;
-      c.style.height = `${this.h}px`;
-    }
+    this.margin = Math.round(Math.min(320, Math.max(160, Math.max(this.w, this.h) * 0.25)));
+    const m = this.margin;
+    const sc = this.staticCanvas;
+    sc.width = Math.round((this.w + 2 * m) * this.dpr);
+    sc.height = Math.round((this.h + 2 * m) * this.dpr);
+    Object.assign(sc.style, { left: `${-m}px`, top: `${-m}px`, width: `${this.w + 2 * m}px`, height: `${this.h + 2 * m}px` });
+    const lc = this.liveCanvas;
+    lc.width = Math.round(this.w * this.dpr);
+    lc.height = Math.round(this.h * this.dpr);
+    lc.style.width = `${this.w}px`;
+    lc.style.height = `${this.h}px`;
+    this.liveHasContent = true;
+    this.applyBackground();
     this.staticDirty = this.liveDirty = true;
     this.schedule();
   }
@@ -322,7 +347,8 @@ export class InkEngine {
     this.world.style.transform = `translate(${-x * z}px, ${-y * z}px) scale(${z})`;
     this.applyBackground();
     this.updateCursor();
-    this.staticDirty = this.liveDirty = true;
+    this.liveDirty = true;
+    this.composeStatic();
     this.schedule();
     this.cb.onView({ ...this.view }, byUser);
     this.emitSelection();
@@ -336,23 +362,65 @@ export class InkEngine {
     const dark = isDarkPage(this.doc.pageColor);
     vp.setProperty('--page', PAGE_COLORS[this.doc.pageColor]);
     this.viewport.dataset.page = dark ? 'dark' : 'light';
-    const line = dark ? 'rgba(150,175,220,0.2)' : 'rgba(80,130,200,0.22)';
-    const step = (bg === 'dots' ? 24 : 32) * z;
+    const b = this.bg.style;
     if (bg === 'plain') {
-      vp.backgroundImage = 'none';
+      b.backgroundImage = 'none';
       return;
     }
-    if (bg === 'ruled') {
-      vp.backgroundImage = `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`;
-    } else if (bg === 'grid') {
-      vp.backgroundImage = `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px)), linear-gradient(to right, transparent calc(100% - 1px), ${line} calc(100% - 1px))`;
-    } else {
-      vp.backgroundImage = `radial-gradient(circle at 1px 1px, ${line.replace('0.22', '0.55')} 1.2px, transparent 1.3px)`;
+    const line = dark ? 'rgba(150,175,220,0.2)' : 'rgba(80,130,200,0.22)';
+    const step = (bg === 'dots' ? 24 : 32) * z;
+    const key = `${bg}|${dark}|${step.toFixed(3)}|${this.w}|${this.h}`;
+    if (key !== this.bgKey) {
+      // pattern and size change only when zooming, so moving the page never repaints it
+      this.bgKey = key;
+      b.backgroundImage =
+        bg === 'ruled'
+          ? `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px))`
+          : bg === 'grid'
+            ? `linear-gradient(to bottom, transparent calc(100% - 1px), ${line} calc(100% - 1px)), linear-gradient(to right, transparent calc(100% - 1px), ${line} calc(100% - 1px))`
+            : `radial-gradient(circle at 1px 1px, ${line.replace('0.2)', '0.55)').replace('0.22)', '0.55)')} 1.2px, transparent 1.3px)`;
+      b.backgroundSize = `${step}px ${step}px`;
+      b.width = `${this.w + 2 * step}px`;
+      b.height = `${this.h + 2 * step}px`;
     }
-    vp.backgroundSize = `${step}px ${step}px`;
     const ox = (((-x * z) % step) + step) % step;
     const oy = (((-y * z) % step) + step) % step;
-    vp.backgroundPosition = `${ox}px ${oy}px`;
+    b.transform = `translate(${ox - step}px, ${oy - step}px)`;
+  }
+
+  /**
+   * Moving or zooming the page: slide/scale the already rendered ink with a CSS transform
+   * (done by the graphics chip, nearly free) and redraw it sharp once the page stops.
+   * Only when the movement goes past the pre-rendered margin is a redraw needed right away.
+   */
+  private composeStatic() {
+    if (this.staticDirty) return;
+    const { x, y, zoom: z } = this.view;
+    const rv = this.rv;
+    const s = z / rv.zoom;
+    const m = this.margin;
+    const covered =
+      x >= rv.x - m / rv.zoom - 0.5 &&
+      y >= rv.y - m / rv.zoom - 0.5 &&
+      x + this.w / z <= rv.x + (this.w + m) / rv.zoom + 0.5 &&
+      y + this.h / z <= rv.y + (this.h + m) / rv.zoom + 0.5;
+    if (!covered || s < 0.5 || s > 2) {
+      this.staticDirty = true;
+      return;
+    }
+    // while moving, let the graphics chip slide the text layer too; it is re-rasterised sharp when the page stops
+    this.world.style.willChange = 'transform';
+    const tx = m * (1 - s) + z * (rv.x - x);
+    const ty = m * (1 - s) + z * (rv.y - y);
+    this.staticCanvas.style.transform = tx === 0 && ty === 0 && s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => {
+      const v = this.view;
+      if (v.x !== this.rv.x || v.y !== this.rv.y || v.zoom !== this.rv.zoom) {
+        this.staticDirty = true;
+        this.schedule();
+      }
+    }, 220);
   }
 
   private setView(v: ViewState) {
@@ -367,6 +435,11 @@ export class InkEngine {
     const px = this.view.x + sx / this.view.zoom;
     const py = this.view.y + sy / this.view.zoom;
     this.setView({ zoom: z, x: px - sx / z, y: py - sy / z });
+  }
+
+  /** restore a view (e.g. after reloading a note that changed on another device) */
+  setViewState(v: ViewState) {
+    this.setView(v);
   }
 
   /** back to the top-left of the page (Ctrl+Home) */
@@ -548,6 +621,7 @@ export class InkEngine {
           box: null,
           boxN: 0,
           tail: null,
+          dirty: false,
           pts: [pp.x, pp.y, pressure ? e.pressure || 0.5 : 0.5],
           style: kind === 'highlighter' ? 'highlighter' : s.style,
           color: s.color,
@@ -632,7 +706,11 @@ export class InkEngine {
     }
     switch (g.kind) {
       case 'draw':
-        if (this.addSamples(g, e)) this.drawLiveStroke(g);
+        this.addSamples(g, e);
+        if (g.dirty) {
+          this.drawLiveStroke(g);
+          g.dirty = false;
+        }
         this.inkTrail(g, e);
         return;
       case 'shape': {
@@ -793,7 +871,12 @@ export class InkEngine {
     const g = this.gesture;
     if (g?.kind !== 'draw' || g.id !== e.pointerId) return;
     if (e.pointerType === 'pen') this.penNear = performance.now();
-    if (this.addSamples(g, e)) this.drawLiveStroke(g);
+    // Samples are collected as they arrive. When Windows draws the newest ink at the pen tip
+    // (delegated ink trail), the app only needs to draw once per frame – much lighter on battery.
+    if (this.addSamples(g, e) && !this.inkPresenter) {
+      this.drawLiveStroke(g);
+      g.dirty = false;
+    }
   }
 
   /** add the new pen samples of an event; true if the stroke changed */
@@ -810,6 +893,7 @@ export class InkEngine {
       const raw = this.screenToPage(l.x, l.y);
       g.tail = [raw.x, raw.y, fp];
       changed = true;
+      g.dirty = true;
       // points closer than this make the outline lumpy (and the file bigger) without adding detail
       const n = g.pts.length;
       const dx = q.x - g.pts[n - 3],
@@ -869,6 +953,7 @@ export class InkEngine {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (box) ctx.clearRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
     this.prepare(ctx);
+    this.liveHasContent = true;
     const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: true, pts });
     drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, this.pageColor);
   }
@@ -903,7 +988,7 @@ export class InkEngine {
     this.redoStack = [];
     this.strokes = strokes;
     if (quick) {
-      this.prepare(this.sctx);
+      this.prepareStatic(this.sctx);
       drawStroke(this.sctx, s, this.pageColor);
     } else this.staticDirty = true;
     this.changed();
@@ -1445,6 +1530,14 @@ export class InkEngine {
     ctx.setTransform(z, 0, 0, z, -this.view.x * z, -this.view.y * z);
   }
 
+  /** transform for the static layer: the view it was rendered for, plus the margin */
+  private prepareStatic(ctx: CanvasRenderingContext2D) {
+    const rv = this.rv;
+    const z = rv.zoom * this.dpr;
+    const m = this.margin * this.dpr;
+    ctx.setTransform(z, 0, 0, z, -rv.x * z + m, -rv.y * z + m);
+  }
+
   private visible(): BBox {
     const z = this.view.zoom;
     return { x0: this.view.x, y0: this.view.y, x1: this.view.x + this.w / z, y1: this.view.y + this.h / z };
@@ -1458,12 +1551,18 @@ export class InkEngine {
 
   private renderStatic() {
     this.staticDirty = false;
+    clearTimeout(this.settleTimer);
+    this.world.style.willChange = '';
+    this.rv = { ...this.view };
+    this.staticCanvas.style.transform = '';
     const ctx = this.sctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.staticCanvas.width, this.staticCanvas.height);
     if (!this.doc) return;
-    this.prepare(ctx);
-    const vis = this.visible();
+    this.prepareStatic(ctx);
+    const v = this.visible();
+    const mz = this.margin / this.view.zoom;
+    const vis: BBox = { x0: v.x0 - mz, y0: v.y0 - mz, x1: v.x1 + mz, y1: v.y1 + mz };
     const hidden = this.hiddenForDrag();
     const page = this.pageColor;
     // highlighters first, so pen ink stays on top of them
@@ -1473,6 +1572,13 @@ export class InkEngine {
 
   private renderLive() {
     this.liveDirty = false;
+    const g0 = this.gesture;
+    const needed =
+      !!this.doc &&
+      (!!this.sel || (!!g0 && g0.kind !== 'pan') || (!!this.hover && this.tool.kind === 'eraser'));
+    // nothing on the live layer before or now: skip clearing a full-screen canvas every frame
+    if (!needed && !this.liveHasContent) return;
+    this.liveHasContent = needed;
     const ctx = this.lctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.liveCanvas.width, this.liveCanvas.height);

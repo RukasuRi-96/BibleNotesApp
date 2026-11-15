@@ -86,3 +86,9 @@ export interface Settings {
   esvApiKey: string;
   youversionAppKey: string;
 }
+
+/** last-modified time (ms) and size of a note file */
+export interface FileStat {
+  modified: number;
+  size: number;
+}

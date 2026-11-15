@@ -38,6 +38,7 @@
     if (!dir) return;
     await flushSave();
     if (await save({ ...s, notesRoot: dir })) {
+      await api.watchNotes().catch(() => {});
       await refreshLibrary();
       await restoreSession();
       toast('Notes folder changed');
@@ -47,6 +48,7 @@
   async function resetFolder() {
     await flushSave();
     if (await save({ ...s, notesRoot: '' })) {
+      await api.watchNotes().catch(() => {});
       await refreshLibrary();
       await restoreSession();
     }
@@ -163,8 +165,10 @@
           {#if s.notesRoot}<button class="btn ghost" onclick={resetFolder}>Use default</button>{/if}
         </div>
         <p class="hint">
-          Each note is one small <code>.bnote</code> file. Choosing a folder inside OneDrive keeps your notes backed up and lets other
-          devices (e.g. a future Android version) see them.
+          Each note is one small <code>.bnote</code> file. A folder inside your <b>Nextcloud</b> (or OneDrive) sync folder keeps notes
+          backed up and on your other devices. The app notices when a note arrives or changes on another device and refreshes it.
+          If the same note was edited in two places, <b>both versions are kept</b> – nothing is overwritten. Deleted notes are kept on
+          this device in “Deleted notes”, outside the synced folder.
         </p>
       </section>
 

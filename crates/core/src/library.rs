@@ -11,7 +11,6 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const NOTE_EXT: &str = "bnote";
-const TRASH: &str = ".trash";
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -25,15 +24,27 @@ pub struct Entry {
     pub size: u64,
 }
 
+/// Last-modified time and size of a note file – used to notice when a sync
+/// service (Nextcloud, OneDrive, …) replaced the file with a version from another device.
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct FileStat {
+    /// milliseconds since the Unix epoch
+    pub modified: u64,
+    pub size: u64,
+}
+
 pub struct Library {
     root: PathBuf,
+    /// deleted notes are kept here – outside the notes folder, so a sync
+    /// service does not upload the deleted notes again
+    trash: PathBuf,
 }
 
 impl Library {
-    pub fn new(root: impl Into<PathBuf>) -> Result<Self> {
+    pub fn new(root: impl Into<PathBuf>, trash: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(err)?;
-        Ok(Self { root })
+        Ok(Self { root, trash: trash.into() })
     }
 
     pub fn root(&self) -> &Path {
@@ -105,15 +116,21 @@ impl Library {
         fs::read(self.resolve(rel)?).map_err(err)
     }
 
+    pub fn stat(&self, rel: &str) -> Result<Option<FileStat>> {
+        Ok(fs::metadata(self.resolve(rel)?).ok().filter(|m| m.is_file()).map(|m| stat_of(&m)))
+    }
+
     /// Write atomically: a crash or power loss mid-save never leaves a
-    /// half-written note behind.
-    pub fn write(&self, rel: &str, bytes: &[u8]) -> Result<()> {
+    /// half-written note behind. Returns the new file's stat.
+    pub fn write(&self, rel: &str, bytes: &[u8]) -> Result<FileStat> {
         let path = self.resolve(rel)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(err)?;
         }
         let file_name = path.file_name().ok_or("Invalid path")?.to_string_lossy().to_string();
-        let tmp = path.with_file_name(format!(".{file_name}.saving"));
+        // ".<name>.part" is on the ignore list of sync clients such as Nextcloud,
+        // so the half-written temporary file is never uploaded
+        let tmp = path.with_file_name(format!(".{file_name}.part"));
         {
             let mut f = fs::File::create(&tmp).map_err(err)?;
             f.write_all(bytes).map_err(err)?;
@@ -122,7 +139,8 @@ impl Library {
         fs::rename(&tmp, &path).map_err(|e| {
             let _ = fs::remove_file(&tmp);
             err(e)
-        })
+        })?;
+        Ok(stat_of(&fs::metadata(&path).map_err(err)?))
     }
 
     pub fn exists(&self, rel: &str) -> Result<bool> {
@@ -148,17 +166,20 @@ impl Library {
         fs::rename(a, b).map_err(err)
     }
 
-    /// Move a note or folder into the library's `.trash` folder.
+    /// Move a note or folder into the "Deleted notes" folder (outside the notes folder).
     pub fn delete(&self, rel: &str) -> Result<()> {
         let p = self.resolve(rel)?;
         if p == self.root {
             return Err("Cannot delete the library folder".into());
         }
-        let trash = self.root.join(TRASH);
-        fs::create_dir_all(&trash).map_err(err)?;
+        fs::create_dir_all(&self.trash).map_err(err)?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let name = p.file_name().ok_or("Invalid path")?.to_string_lossy().to_string();
-        fs::rename(&p, trash.join(format!("{stamp}-{name}"))).map_err(err)
+        move_path(&p, &self.trash.join(format!("{stamp}-{name}")))
+    }
+
+    pub fn trash_dir(&self) -> &Path {
+        &self.trash
     }
 
     /// A free file name like `Sunday Service (2).bnote` inside `folder`.
@@ -174,6 +195,40 @@ impl Library {
         }
         Err("Could not find a free file name".into())
     }
+}
+
+fn stat_of(m: &fs::Metadata) -> FileStat {
+    FileStat {
+        modified: m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
+        size: m.len(),
+    }
+}
+
+/// rename, or copy + remove when source and target are on different drives
+fn move_path(from: &Path, to: &Path) -> Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    if from.is_dir() {
+        copy_dir(from, to)?;
+        fs::remove_dir_all(from).map_err(err)
+    } else {
+        fs::copy(from, to).map_err(err)?;
+        fs::remove_file(from).map_err(err)
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).map_err(err)?;
+    for e in fs::read_dir(from).map_err(err)?.flatten() {
+        let target = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &target)?;
+        } else {
+            fs::copy(e.path(), target).map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 fn same_path_ignoring_case(a: &Path, b: &Path) -> bool {
@@ -205,7 +260,7 @@ mod tests {
     fn lib(tag: &str) -> Library {
         let d = std::env::temp_dir().join(format!("bn-lib-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
-        Library::new(d).unwrap()
+        Library::new(d.join("notes"), d.join("deleted")).unwrap()
     }
 
     #[test]
@@ -232,8 +287,26 @@ mod tests {
         assert!(l.rename("B.bnote", "Sermons/A.bnote").is_err());
         l.rename("B.bnote", "Sermons/C.bnote").unwrap();
         l.delete("Sermons/C.bnote").unwrap();
+        // deleted notes are kept outside the (possibly synced) notes folder
+        assert!(!l.root().join(".trash").exists());
+        let kept: Vec<String> = fs::read_dir(l.trash_dir()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(kept.iter().any(|n| n.ends_with("-C.bnote")));
         let names: Vec<String> = l.list().unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, vec!["Sermons", "A"]);
+    }
+
+    #[test]
+    fn stat_reports_changes_and_temp_files_are_not_left() {
+        let l = lib("stat");
+        assert_eq!(l.stat("N.bnote").unwrap(), None);
+        let s1 = l.write("N.bnote", b"12345").unwrap();
+        assert_eq!(s1.size, 5);
+        assert_eq!(l.stat("N.bnote").unwrap(), Some(s1.clone()));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let s2 = l.write("N.bnote", b"123").unwrap();
+        assert_ne!(s1, s2);
+        let names: Vec<String> = fs::read_dir(l.root()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(names, vec!["N.bnote"]);
     }
 
     #[test]

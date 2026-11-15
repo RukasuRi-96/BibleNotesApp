@@ -13,7 +13,7 @@
     "modules": "python3 tools/build_modules.py",
     "devserver": "cargo run -p biblenotes-devserver --release --",
     "test:rust": "cargo test -p biblenotes-core",
-    "e2e": "node tests/e2e/smoke.cjs && node tests/e2e/features.cjs && node tests/e2e/onenote.cjs"
+    "e2e": "node tests/e2e/smoke.cjs && node tests/e2e/features.cjs && node tests/e2e/onenote.cjs && node tests/e2e/sync.cjs"
   },
   "dependencies": {
     "@lucide/svelte": "1.73.0",

@@ -87,7 +87,7 @@ fn handle(core: &Core, static_dir: Option<&Path>, mut req: Request) {
             let mut body = Vec::new();
             let _ = std::io::Read::read_to_end(req.as_reader(), &mut body);
             match core.write_note(&rel, &body) {
-                Ok(()) => respond_json(req, 200, Value::Null),
+                Ok(stat) => respond_json(req, 200, stat),
                 Err(e) => respond_json(req, 400, json!({ "error": e })),
             }
         }

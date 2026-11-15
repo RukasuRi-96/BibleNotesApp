@@ -4,13 +4,30 @@ import { api, errorText } from '../backend';
 import type { InkEngine } from '../ink/engine';
 import { newDoc } from '../ink/model';
 import { app, prefs, toast } from '../state.svelte';
-import type { LibraryEntry } from '../types';
+import type { FileStat, LibraryEntry } from '../types';
+import type { ViewState } from '../ink/model';
 import { decodeNote, encodeNote } from './format';
 
 export const library = $state({ root: '', entries: [] as LibraryEntry[], loaded: false });
 export const current = $state({ path: null as string | null, title: '', created: 0 });
 
 let engine: InkEngine | null = null;
+
+/**
+ * The version of the open note on disk (modified time + size) as this app last read or wrote it.
+ * If the file changes in between, a sync service (e.g. Nextcloud) brought a version from another
+ * device – it is then reloaded (no local edits) or kept untouched (local edits are saved as a copy).
+ */
+let known: { path: string; stat: FileStat | null } | null = null;
+
+function sameStat(a: FileStat | null, b: FileStat | null) {
+  return !!a && !!b && a.modified === b.modified && a.size === b.size;
+}
+
+function stamp(d = new Date()) {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}`;
+}
 let timer = 0;
 let viewDirty = false;
 let viewTimer = 0;
@@ -93,7 +110,16 @@ async function save(): Promise<void> {
   app.saveState = 'saving';
   saving = (async () => {
     try {
-      await api.noteWrite(path, encodeNote(doc));
+      // never overwrite a newer version that a sync service brought in from another device
+      if (known?.path === path && known.stat) {
+        const onDisk = await api.noteStat(path);
+        if (onDisk && !sameStat(onDisk, known.stat)) {
+          await saveAsConflictCopy(path, doc);
+          return;
+        }
+      }
+      const stat = await api.noteWrite(path, encodeNote(doc));
+      if (current.path === path) known = { path, stat };
       app.saveState = 'saved';
       app.saveError = '';
       const e = library.entries.find((x) => x.path === path);
@@ -112,6 +138,51 @@ async function save(): Promise<void> {
   }
 }
 
+/**
+ * The note was changed on another device while it was also edited here: keep both.
+ * This device's version becomes "<title> (edited on this device 2026-11-15 10.30)".
+ */
+async function saveAsConflictCopy(path: string, doc: ReturnType<InkEngine['snapshotDoc']>) {
+  const folder = folderOf(path);
+  const stem = path.split('/').pop()!.replace(/\.bnote$/i, '');
+  const title = `${stem} (edited on this device ${stamp()})`;
+  const target = await api.noteUniquePath(folder, sanitizeTitle(title));
+  doc.title = target.split('/').pop()!.replace(/\.bnote$/i, '');
+  const stat = await api.noteWrite(target, encodeNote(doc));
+  if (current.path === path) {
+    current.path = target;
+    current.title = doc.title;
+    prefs.lastNote = target;
+  }
+  known = { path: target, stat };
+  app.saveState = 'saved';
+  app.saveError = '';
+  toast(
+    `"${stem}" was also changed on another device. Both versions are kept – yours is now "${doc.title}".`,
+    'info',
+    10000,
+  );
+  await refreshLibrary();
+}
+
+/**
+ * Called when the notes folder changed on disk (folder watcher) or the app gets focus:
+ * refresh the list, and reload the open note if a newer version arrived and nothing
+ * was changed here since.
+ */
+export async function checkForOutsideChanges() {
+  await refreshLibrary();
+  const path = current.path;
+  if (!path || !known || known.path !== path || !engine) return;
+  const onDisk = await api.noteStat(path).catch(() => null);
+  if (!onDisk || sameStat(onDisk, known.stat)) return;
+  // local edits pending (or writing right now): they win – the save keeps both versions
+  if (app.saveState !== 'saved' || saving || engine.busy) return;
+  const view = engine.viewState;
+  await openNote(path, view);
+  toast('This note was updated with changes from another device.', 'info', 5000);
+}
+
 /** save now if anything is pending (before switching notes / closing the app) */
 export async function flushSave() {
   clearTimeout(timer);
@@ -121,17 +192,20 @@ export async function flushSave() {
 
 // ------------------------------------------------------------------ opening / creating
 
-export async function openNote(path: string) {
+export async function openNote(path: string, keepView?: ViewState) {
   if (!engine) return;
   await flushSave();
   try {
+    const stat = await api.noteStat(path).catch(() => null);
     const bytes = await api.noteRead(path);
     const doc = decodeNote(bytes);
+    known = { path, stat };
     const stem = path.split('/').pop()!.replace(/\.bnote$/i, '');
     current.path = path;
     current.title = doc.title || stem;
     current.created = doc.created;
     engine.load(doc);
+    if (keepView) engine.setViewState(keepView);
     prefs.lastNote = path;
     prefs.currentFolder = folderOf(path);
     app.saveState = 'saved';
@@ -186,6 +260,7 @@ export async function renameCurrent(title: string) {
     await api.noteRename(current.path, free);
     current.path = free;
     prefs.lastNote = free;
+    known = { path: free, stat: await api.noteStat(free).catch(() => null) };
     markDirty();
     await refreshLibrary();
   } catch (e) {
@@ -207,10 +282,12 @@ export async function renamePath(from: string, newName: string, isDir: boolean) 
       current.path = to;
       current.title = clean;
       prefs.lastNote = to;
+      known = { path: to, stat: await api.noteStat(to).catch(() => null) };
       markDirty();
     } else if (current.path?.startsWith(from + '/')) {
       current.path = to + current.path.slice(from.length);
       prefs.lastNote = current.path;
+      known = { path: current.path, stat: await api.noteStat(current.path).catch(() => null) };
     }
     await refreshLibrary();
   } catch (e) {
@@ -234,7 +311,7 @@ export async function deletePath(path: string) {
       if (next) await openNote(next.path);
       else await newNote('');
     }
-    toast('Moved to the “.trash” folder inside your notes folder.');
+    toast('Deleted. A copy is kept in “Deleted notes” on this device (Settings shows where).');
   } catch (e) {
     toast(`Could not delete: ${errorText(e)}`, 'error');
   }

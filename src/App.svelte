@@ -13,7 +13,7 @@
   import { copyNoteAsPicture, notePdf, notePng } from './lib/notes/export';
   import type { InkEngine, ToolState } from './lib/ink/engine';
   import type { PageBackground, PageColor, ViewState } from './lib/ink/model';
-  import { current, flushSave, markViewDirty, newNote, restoreSession, sanitizeTitle } from './lib/notes/session.svelte';
+  import { checkForOutsideChanges, current, flushSave, markViewDirty, newNote, restoreSession, sanitizeTitle } from './lib/notes/session.svelte';
   import { loadModules } from './lib/bible/modules';
   import { setEsvAvailable } from './lib/bible/source';
 
@@ -75,8 +75,19 @@
         /* ignore */
       }
     })();
+    // notes changed by a sync service (Nextcloud, OneDrive, …): refresh the list / the open note
+    let checkTimer = 0;
+    const scheduleCheck = () => {
+      clearTimeout(checkTimer);
+      checkTimer = window.setTimeout(() => void checkForOutsideChanges(), 700);
+    };
+    void api.watchNotes().catch(() => {});
+    let unlistenNotes: (() => void) | undefined;
+    void api.onNotesChanged(scheduleCheck).then((u) => (unlistenNotes = u));
+    window.addEventListener('focus', scheduleCheck);
     const onHide = () => {
       if (document.visibilityState === 'hidden') void flushSave();
+      else scheduleCheck();
     };
     document.addEventListener('visibilitychange', onHide);
     window.addEventListener('beforeunload', () => void flushSave());
@@ -95,6 +106,8 @@
       });
     }
     return () => {
+      window.removeEventListener('focus', scheduleCheck);
+      unlistenNotes?.();
       window.removeEventListener('resize', updateLayout);
       document.removeEventListener('visibilitychange', onHide);
       unlisten?.();

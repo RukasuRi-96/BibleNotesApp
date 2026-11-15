@@ -28,6 +28,7 @@ pub struct Core {
     settings: Mutex<Settings>,
     settings_path: PathBuf,
     default_notes_root: PathBuf,
+    trash_dir: PathBuf,
 }
 
 impl Core {
@@ -39,13 +40,16 @@ impl Core {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let root = if settings.notes_root.trim().is_empty() { default_notes_root.clone() } else { PathBuf::from(&settings.notes_root) };
-        let library = Library::new(&root).or_else(|_| Library::new(&default_notes_root))?;
+        // deleted notes go here, outside the notes folder (which may be synced)
+        let trash_dir = config_dir.join("Deleted notes");
+        let library = Library::new(&root, &trash_dir).or_else(|_| Library::new(&default_notes_root, &trash_dir))?;
         Ok(Self {
             modules: ModuleManager::new(modules_dir)?,
             library: RwLock::new(library),
             settings: Mutex::new(settings),
             settings_path,
             default_notes_root,
+            trash_dir,
         })
     }
 
@@ -53,8 +57,14 @@ impl Core {
         self.library.read().unwrap().read(rel)
     }
 
-    pub fn write_note(&self, rel: &str, bytes: &[u8]) -> Result<()> {
-        self.library.read().unwrap().write(rel, bytes)
+    /// write a note; returns its new stat (modified, size)
+    pub fn write_note(&self, rel: &str, bytes: &[u8]) -> Result<Value> {
+        to_value(self.library.read().unwrap().write(rel, bytes)?)
+    }
+
+    /// the current notes folder (for the folder watcher)
+    pub fn notes_root(&self) -> PathBuf {
+        self.library.read().unwrap().root().to_path_buf()
     }
 
     pub fn import_module(&self, file_name: &str, bytes: &[u8]) -> Result<Value> {
@@ -98,6 +108,7 @@ impl Core {
             "note_rename" => to_value(self.library.read().unwrap().rename(&arg::<String>(&a, "from")?, &arg::<String>(&a, "to")?)?),
             "note_delete" => to_value(self.library.read().unwrap().delete(&arg::<String>(&a, "path")?)?),
             "note_exists" => to_value(self.library.read().unwrap().exists(&arg::<String>(&a, "path")?)?),
+            "note_stat" => to_value(self.library.read().unwrap().stat(&arg::<String>(&a, "path")?)?),
             "note_unique_path" => {
                 to_value(self.library.read().unwrap().unique_note_path(&arg::<String>(&a, "folder")?, &arg::<String>(&a, "title")?)?)
             }
@@ -110,7 +121,7 @@ impl Core {
                 if !root.is_absolute() {
                     return Err("The notes folder must be an absolute path".into());
                 }
-                let lib = Library::new(&root)?;
+                let lib = Library::new(&root, &self.trash_dir)?;
                 self.save_settings(&new)?;
                 *self.library.write().unwrap() = lib;
                 *self.settings.lock().unwrap() = new;

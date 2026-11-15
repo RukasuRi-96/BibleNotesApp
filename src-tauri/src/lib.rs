@@ -2,11 +2,13 @@
 //! this file only wires it to the WebView through a handful of commands.
 
 use biblenotes_core::{text::percent_decode, Core};
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
+use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
-struct AppState(Core);
+struct AppState(Core, Mutex<Option<RecommendedWatcher>>);
 
 /// Generic JSON command – see `biblenotes_core::api::Core::call` for the list.
 #[tauri::command(async)]
@@ -32,13 +34,39 @@ fn raw_body<'a>(req: &'a Request<'_>) -> Result<&'a [u8], String> {
 }
 
 #[tauri::command(async)]
-fn note_write(state: State<'_, AppState>, request: Request<'_>) -> Result<(), String> {
+fn note_write(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     state.0.write_note(&header(&request, "x-path")?, raw_body(&request)?)
 }
 
 #[tauri::command(async)]
 fn module_import(state: State<'_, AppState>, request: Request<'_>) -> Result<Value, String> {
     state.0.import_module(&header(&request, "x-name")?, raw_body(&request)?)
+}
+
+/// Watch the notes folder, so notes that a sync service (Nextcloud, OneDrive, …) brings in
+/// from another device show up – and an open note is refreshed. Event-driven (no polling).
+#[tauri::command(async)]
+fn watch_notes(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let root = state.0.notes_root();
+    let handle = app.clone();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let Ok(ev) = res else { return };
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return;
+        }
+        // ignore temporary files (".name.part", sync clients' own files) – only notes and folders matter
+        let relevant = ev.paths.iter().any(|p| {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            !name.starts_with('.') && !name.starts_with('~') && (name.to_ascii_lowercase().ends_with(".bnote") || p.extension().is_none())
+        });
+        if relevant {
+            let _ = handle.emit("notes-changed", ());
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    watcher.watch(&root, RecursiveMode::Recursive).map_err(|e| e.to_string())?;
+    *state.1.lock().unwrap() = Some(watcher);
+    Ok(())
 }
 
 /// Save an exported note (PDF / PNG) to the path the user picked in the Save dialog.
@@ -86,10 +114,10 @@ pub fn run() {
                     eprintln!("could not install bundled modules: {e}");
                 }
             }
-            app.manage(AppState(core));
+            app.manage(AppState(core, Mutex::new(None)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, note_read, note_write, module_import, open_folder, export_save])
+        .invoke_handler(tauri::generate_handler![api, note_read, note_write, module_import, open_folder, export_save, watch_notes])
         .run(tauri::generate_context!())
         .expect("error while running Bible Notes");
 }
