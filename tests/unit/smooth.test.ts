@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { InkFilter } from '../../src/lib/ink/smooth';
+import { InkFilter, SMOOTHING } from '../../src/lib/ink/smooth';
 
 // deterministic noise
 function rng(seed: number) {
@@ -37,6 +37,25 @@ describe('pen input filter', () => {
       lag = x - fx;
     }
     expect(lag).toBeLessThan(2.5);
+  });
+
+  it('strong smoothing removes more jitter, off keeps the raw samples', () => {
+    const run = (f: InkFilter) => {
+      const r = rng(5);
+      let dev = 0;
+      for (let i = 0; i < 480; i++) {
+        const t = (i * 1000) / 240;
+        const [, fy] = f.next((30 * t) / 1000, 100 + r(), 0.5, t);
+        if (i > 20) dev += Math.abs(fy - 100);
+      }
+      return dev;
+    };
+    const off = run(new InkFilter(SMOOTHING[0]));
+    const light = run(new InkFilter(SMOOTHING[1]));
+    const strong = run(new InkFilter(SMOOTHING[2]));
+    expect(strong).toBeLessThan(light);
+    expect(light).toBeLessThan(off * 0.5);
+    expect(new InkFilter(null).next(1, 2, 0.5, 0)).toEqual([1, 2, 0.5]);
   });
 
   it('first sample passes through unchanged', () => {

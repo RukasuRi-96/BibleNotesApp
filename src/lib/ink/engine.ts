@@ -10,7 +10,7 @@
 // coalesced to at most one redraw per display frame.
 
 import { buildPath, displayColor, drawPath, drawStroke, isDarkPage, PAGE_COLORS } from './render';
-import { InkFilter } from './smooth';
+import { InkFilter, SMOOTHING } from './smooth';
 import { contains, densify, distSqToSegment, intersects, itemBBox, pointInPolygon, segSegDistSq, union } from './geometry';
 import {
   computeBBox,
@@ -24,6 +24,10 @@ import {
   type TextItem,
   type ViewState,
 } from './model';
+
+interface InkPresenterLike {
+  updateInkTrailStartPoint(event: PointerEvent, style: { color: string; diameter: number }): void;
+}
 
 export type ToolKind = 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'text' | 'shape' | 'pan';
 export type ShapeKind = 'line' | 'arrow' | 'rect' | 'ellipse' | 'triangle';
@@ -43,6 +47,8 @@ export interface ToolState {
   eraserSize: number;
   fingerDraws: boolean;
   barrelButton: 'lasso' | 'eraser' | 'none';
+  /** Settings → Ink smoothing: 0 off, 1 light, 2 strong */
+  smoothing: 0 | 1 | 2;
 }
 
 export interface SelectionInfo {
@@ -86,6 +92,8 @@ type Gesture =
       box: BBox | null;
       /** number of point values already included in `box` */
       boxN: number;
+      /** the newest raw pen position (x, y, pressure): the ink always reaches all the way to the pen */
+      tail: number[] | null;
       style: PenStyle;
       color: string;
       width: number;
@@ -140,6 +148,8 @@ export class InkEngine {
   private lastInsert: { id: string; at: number } | null = null;
   private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
   private lastInput = 0;
+  /** Windows/Edge "delegated ink trail": the OS draws the newest bit of ink right at the pen tip */
+  private inkPresenter: InkPresenterLike | null = null;
   private ro: ResizeObserver;
   private disposers: (() => void)[] = [];
   tool: ToolState;
@@ -157,6 +167,11 @@ export class InkEngine {
     // low-latency canvas for the stroke in progress
     this.lctx = (liveCanvas.getContext('2d', { alpha: true, desynchronized: true } as CanvasRenderingContext2DSettings) ??
       liveCanvas.getContext('2d'))!;
+    const nav = navigator as Navigator & { ink?: { requestPresenter(o: { presentationArea: Element }): Promise<InkPresenterLike> } };
+    nav.ink
+      ?.requestPresenter({ presentationArea: viewport })
+      .then((p) => (this.inkPresenter = p))
+      .catch(() => {});
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(viewport);
     const on = <K extends keyof HTMLElementEventMap>(t: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
@@ -523,7 +538,7 @@ export class InkEngine {
       case 'highlighter': {
         const s = kind === 'pen' ? this.tool.pen : this.tool.highlighter;
         const pressure = e.pointerType === 'pen';
-        const filter = new InkFilter();
+        const filter = new InkFilter(SMOOTHING[this.tool.smoothing ?? 1]);
         filter.next(p.x, p.y, pressure ? e.pressure || 0.5 : 0.5, e.timeStamp);
         this.gesture = {
           kind: 'draw',
@@ -532,6 +547,7 @@ export class InkEngine {
           lastT: e.timeStamp,
           box: null,
           boxN: 0,
+          tail: null,
           pts: [pp.x, pp.y, pressure ? e.pressure || 0.5 : 0.5],
           style: kind === 'highlighter' ? 'highlighter' : s.style,
           color: s.color,
@@ -617,6 +633,7 @@ export class InkEngine {
     switch (g.kind) {
       case 'draw':
         if (this.addSamples(g, e)) this.drawLiveStroke(g);
+        this.inkTrail(g, e);
         return;
       case 'shape': {
         const q = this.screenToPage(p.x, p.y);
@@ -790,14 +807,42 @@ export class InkEngine {
       const l = this.local(ce);
       const [fx, fy, fp] = g.filter.next(l.x, l.y, g.pressure ? ce.pressure || 0.5 : 0.5, ce.timeStamp);
       const q = this.screenToPage(fx, fy);
+      const raw = this.screenToPage(l.x, l.y);
+      g.tail = [raw.x, raw.y, fp];
+      changed = true;
+      // points closer than this make the outline lumpy (and the file bigger) without adding detail
       const n = g.pts.length;
       const dx = q.x - g.pts[n - 3],
         dy = q.y - g.pts[n - 2];
-      if (dx * dx + dy * dy < (0.4 / this.view.zoom) ** 2) continue;
+      const min = Math.max(0.8 / this.view.zoom, g.width * 0.2);
+      if (dx * dx + dy * dy < min * min) continue;
       g.pts.push(q.x, q.y, fp);
-      changed = true;
     }
     return changed;
+  }
+
+  /** hand the newest pen position to Windows, which draws the last bit of ink with minimal delay */
+  private inkTrail(g: Extract<Gesture, { kind: 'draw' }>, e: PointerEvent) {
+    if (!this.inkPresenter || !e.isTrusted || g.style === 'highlighter') return;
+    try {
+      const p = g.tail?.[2] ?? 0.5;
+      const radiusFactor = g.style === 'fountain' ? 0.5 - 0.6 * (0.5 - p) : g.style === 'pencil' ? 0.5 - 0.12 * (0.5 - p) : 0.5 - 0.25 * (0.5 - p);
+      this.inkPresenter.updateInkTrailStartPoint(e, {
+        color: displayColor(g.color, this.pageColor),
+        diameter: Math.max(1, g.width * 2 * radiusFactor * this.view.zoom),
+      });
+    } catch {
+      /* not supported here – the app's own rendering is used */
+    }
+  }
+
+  /** points of the stroke in progress, ending exactly at the pen */
+  private livePoints(g: Extract<Gesture, { kind: 'draw' }>): number[] {
+    const t = g.tail;
+    if (!t) return g.pts;
+    const n = g.pts.length;
+    if (Math.abs(t[0] - g.pts[n - 3]) < 0.05 && Math.abs(t[1] - g.pts[n - 2]) < 0.05) return g.pts;
+    return g.pts.concat(t);
   }
 
   /**
@@ -809,21 +854,22 @@ export class InkEngine {
     const ctx = this.lctx;
     const z = this.view.zoom * this.dpr;
     const pad = (g.width * 2 + 4) * z;
-    const n = g.pts.length;
+    const pts = this.livePoints(g);
+    const n = pts.length;
     let box = g.box;
-    for (let i = box ? g.boxN : 0; i < n; i += 3) {
-      const x = (g.pts[i] - this.view.x) * z,
-        y = (g.pts[i + 1] - this.view.y) * z;
+    for (let i = box ? Math.min(g.boxN, n - 3) : 0; i < n; i += 3) {
+      const x = (pts[i] - this.view.x) * z,
+        y = (pts[i + 1] - this.view.y) * z;
       box = box
         ? { x0: Math.min(box.x0, x - pad), y0: Math.min(box.y0, y - pad), x1: Math.max(box.x1, x + pad), y1: Math.max(box.y1, y + pad) }
         : { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
     }
     g.box = box;
-    g.boxN = n;
+    g.boxN = Math.max(0, n - 3); // the tail point is re-checked next time
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (box) ctx.clearRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
     this.prepare(ctx);
-    const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: true, pts: g.pts });
+    const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: true, pts });
     drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, this.pageColor);
   }
 
@@ -833,7 +879,7 @@ export class InkEngine {
   }
 
   private finishStroke(g: Extract<Gesture, { kind: 'draw' }>) {
-    let pts = g.pts;
+    let pts = this.livePoints(g);
     if (pts.length === 3) pts = [pts[0], pts[1], pts[2], pts[0] + 0.2, pts[1] + 0.2, pts[2]]; // a dot
     const s = makeStroke({
       style: g.style,

@@ -48,6 +48,7 @@ export interface Prefs {
   eraserSize: number;
   fingerDraws: boolean;
   barrelButton: 'lasso' | 'eraser' | 'none';
+  inkSmoothing: 0 | 1 | 2;
   defaultBackground: PageBackground;
   defaultPageColor: PageColor;
   bible: {
@@ -97,6 +98,7 @@ const DEFAULTS: Prefs = {
   eraserSize: 24,
   fingerDraws: false,
   barrelButton: 'lasso',
+  inkSmoothing: 1,
   defaultBackground: 'ruled',
   defaultPageColor: 'white',
   bible: {

@@ -116,6 +116,14 @@
             <option value="none">Nothing</option>
           </select>
         </label>
+        <label class="row">
+          Ink smoothing:
+          <select bind:value={prefs.inkSmoothing}>
+            <option value={0}>Off – exactly what the pen sends</option>
+            <option value={1}>Light (recommended)</option>
+            <option value={2}>Strong – calmer lines, slightly more lag</option>
+          </select>
+        </label>
         <p class="hint">The eraser on the top of the Surface Pen always erases.</p>
       </section>
 

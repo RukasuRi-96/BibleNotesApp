@@ -37,6 +37,7 @@
     eraserSize: prefs.eraserSize,
     fingerDraws: prefs.fingerDraws,
     barrelButton: prefs.barrelButton,
+    smoothing: prefs.inkSmoothing,
   });
 
   // theme

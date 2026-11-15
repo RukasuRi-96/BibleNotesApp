@@ -8,7 +8,12 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 
 **Notes**
 - Pens with real pen pressure: ballpoint, fountain and pencil styles, any colour and size. Your pens are saved like a OneNote pen gallery.
-- Writes like OneNote. Ink is drawn the moment each pen sample arrives, not once per screen frame. Tiny pen jitter is filtered out without making the ink trail behind. The stroke never changes shape when you lift the pen. While the pen hovers you see a small dot in the pen's colour, not a cross.
+- Writes like OneNote:
+  - Windows itself draws the newest bit of ink right at the pen tip, the same low-latency mechanism Edge uses ("delegated ink trail").
+  - The app draws each pen sample the moment it arrives, all the way to the pen position.
+  - Tiny pen jitter is filtered out (Settings → *Ink smoothing*: Off / Light / Strong).
+  - The stroke never changes shape when you lift the pen.
+  - While the pen hovers you see a small dot in the pen's colour, not a cross.
 - Highlighters always sit *under* your ink.
 - Eraser: whole strokes or precise. The eraser on top of the Surface Pen just works.
 - Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.

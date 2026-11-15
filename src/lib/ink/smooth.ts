@@ -19,7 +19,14 @@ export interface InkFilterOptions {
   speedWindow: number;
 }
 
-export const DEFAULT_FILTER: InkFilterOptions = { minCutoff: 2.5, beta: 0.06, speedWindow: 24 };
+/** Settings → Ink smoothing: 0 off (raw pen), 1 light (default), 2 strong */
+export const SMOOTHING: (InkFilterOptions | null)[] = [
+  null,
+  { minCutoff: 3.5, beta: 0.08, speedWindow: 24 },
+  { minCutoff: 1.5, beta: 0.04, speedWindow: 32 },
+];
+
+export const DEFAULT_FILTER = SMOOTHING[1]!;
 
 export class InkFilter {
   private x = 0;
@@ -29,14 +36,16 @@ export class InkFilter {
   /** recent raw samples: t, x, y */
   private recent: number[] = [];
 
-  constructor(private o: InkFilterOptions = DEFAULT_FILTER) {}
+  /** `null` = no position smoothing (the raw pen samples are used) */
+  constructor(private o: InkFilterOptions | null = DEFAULT_FILTER) {}
 
   /** feed one raw sample, get the filtered position and pressure back */
   next(rx: number, ry: number, rp: number, tMs: number): [number, number, number] {
     const r = this.recent;
     r.push(tMs, rx, ry);
     // keep one sample older than the window, so speed is always measured over >= the window
-    while (r.length > 6 && tMs - r[3] >= this.o.speedWindow) r.splice(0, 3);
+    const win = this.o?.speedWindow ?? 24;
+    while (r.length > 6 && tMs - r[3] >= win) r.splice(0, 3);
     if (this.t < 0) {
       this.t = tMs;
       this.x = rx;
@@ -46,13 +55,14 @@ export class InkFilter {
     }
     const dt = Math.min(0.05, Math.max(0.001, (tMs - this.t) / 1000));
     this.t = tMs;
+    this.p += 0.35 * (rp - this.p);
+    if (!this.o) return [rx, ry, this.p];
     const span = Math.max(1, tMs - r[0]) / 1000;
     const speed = Math.hypot(rx - r[1], ry - r[2]) / span;
     const a = alpha(this.o.minCutoff + this.o.beta * speed, dt);
+    // (pressure is smoothed above so the line width does not flicker)
     this.x += a * (rx - this.x);
     this.y += a * (ry - this.y);
-    // pressure: light smoothing so the line width does not flicker
-    this.p += 0.35 * (rp - this.p);
     return [this.x, this.y, this.p];
   }
 }
