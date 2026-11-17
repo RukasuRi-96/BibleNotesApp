@@ -9,7 +9,7 @@
 // Battery: nothing is animated or polled. Work happens only in response to input,
 // coalesced to at most one redraw per display frame.
 
-import { buildPath, displayColor, drawPath, drawStroke, isDarkPage, PAGE_COLORS } from './render';
+import { buildPath, DEFAULT_HIGHLIGHT_OPACITY, displayColor, drawPath, drawStroke, highlightBlend, isDarkPage, PAGE_COLORS } from './render';
 import { InkFilter, SMOOTHING } from './smooth';
 import { contains, densify, distSqToSegment, intersects, itemBBox, pointInPolygon, segSegDistSq, union } from './geometry';
 import {
@@ -36,6 +36,8 @@ export interface PenSettings {
   style: PenStyle;
   color: string;
   width: number;
+  /** highlighters: colour strength 0..1 */
+  opacity?: number;
 }
 
 export interface ToolState {
@@ -72,6 +74,8 @@ export interface EngineCallbacks {
   focusText(id: string, atEnd?: boolean): void;
   /** user tapped the reference header of a verse block (or chose "open in Bible") */
   openVerse?(item: TextItem): void;
+  /** touch-and-hold (or right-click) on empty paper: show the Paste menu at this point */
+  onContextMenu?(at: { left: number; top: number; x: number; y: number }): void;
 }
 
 interface Snapshot {
@@ -99,16 +103,18 @@ type Gesture =
       style: PenStyle;
       color: string;
       width: number;
+      /** highlighter strength */
+      alpha?: number;
       pressure: boolean;
       touch: boolean;
     }
   | { kind: 'shape'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'erase'; id: number; lx: number; ly: number; before: Snapshot; changed: boolean }
   | { kind: 'lasso'; id: number; poly: number[] }
-  | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean; tap?: () => void; transient?: boolean }
+  | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean }
   | { kind: 'width'; id: number; item: string; sx: number; w0: number; w: number }
   | { kind: 'scale'; id: number; ax: number; ay: number; bx: number; by: number; f: number }
-  | { kind: 'pan'; id: number; sx: number; sy: number; vx: number; vy: number }
+  | { kind: 'pan'; id: number; sx: number; sy: number; vx: number; vy: number; t0?: number; moved?: boolean; touch?: boolean }
   | null;
 
 interface Selection {
@@ -133,6 +139,13 @@ export class InkEngine {
   private h = 0;
   private sctx: CanvasRenderingContext2D;
   private lctx: CanvasRenderingContext2D;
+  /**
+   * Highlighter strokes live on their own layer under the ink, blended with the page like a
+   * real highlighter (multiply on light paper, screen on dark paper), so the words underneath
+   * stay readable.
+   */
+  private hlCanvas: HTMLCanvasElement;
+  private hctx: CanvasRenderingContext2D;
   private undoStack: { before: Snapshot; after: Snapshot }[] = [];
   private redoStack: { before: Snapshot; after: Snapshot }[] = [];
   private gesture: Gesture = null;
@@ -150,6 +163,8 @@ export class InkEngine {
   private lastInsert: { id: string; at: number } | null = null;
   private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
   private lastInput = 0;
+  private holdTimer = 0;
+  private lastPointerType = '';
   /** extra area (CSS px) rendered around the viewport, so panning can just slide the picture */
   private margin = 0;
   /** the view the static (ink) layer was last rendered for */
@@ -188,6 +203,11 @@ export class InkEngine {
     Object.assign(this.bg.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', willChange: 'transform', transformOrigin: '0 0' });
     viewport.prepend(this.bg);
     Object.assign(staticCanvas.style, { willChange: 'transform', transformOrigin: '0 0' });
+    this.hlCanvas = document.createElement('canvas');
+    this.hlCanvas.className = 'hl-ink';
+    Object.assign(this.hlCanvas.style, { position: 'absolute', pointerEvents: 'none', willChange: 'transform', transformOrigin: '0 0', display: 'none' });
+    staticCanvas.before(this.hlCanvas);
+    this.hctx = this.hlCanvas.getContext('2d', { alpha: true })!;
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(viewport);
     const on = <K extends keyof HTMLElementEventMap>(t: K, f: (e: HTMLElementEventMap[K]) => void, o?: AddEventListenerOptions) => {
@@ -208,7 +228,13 @@ export class InkEngine {
     });
     on('wheel', (e) => this.onWheel(e), { passive: false });
     on('dblclick', (e) => this.onDblClick(e));
-    on('contextmenu', (e) => e.preventDefault());
+    on('contextmenu', (e) => {
+      e.preventDefault();
+      // mouse right-click; touch uses its own touch-and-hold timer, the pen is left alone while writing
+      if (this.lastPointerType !== 'mouse' || (e.target as HTMLElement).closest('.no-ink')) return;
+      const p = this.local(e);
+      this.openContextMenu(p);
+    });
     const kd = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !isEditable(e.target)) this.spaceDown = true;
     };
@@ -327,6 +353,10 @@ export class InkEngine {
     sc.width = Math.round((this.w + 2 * m) * this.dpr);
     sc.height = Math.round((this.h + 2 * m) * this.dpr);
     Object.assign(sc.style, { left: `${-m}px`, top: `${-m}px`, width: `${this.w + 2 * m}px`, height: `${this.h + 2 * m}px` });
+    const hc = this.hlCanvas;
+    hc.width = sc.width;
+    hc.height = sc.height;
+    Object.assign(hc.style, { left: sc.style.left, top: sc.style.top, width: sc.style.width, height: sc.style.height });
     const lc = this.liveCanvas;
     lc.width = Math.round(this.w * this.dpr);
     lc.height = Math.round(this.h * this.dpr);
@@ -362,6 +392,7 @@ export class InkEngine {
     const dark = isDarkPage(this.doc.pageColor);
     vp.setProperty('--page', PAGE_COLORS[this.doc.pageColor]);
     this.viewport.dataset.page = dark ? 'dark' : 'light';
+    this.hlCanvas.style.mixBlendMode = highlightBlend(this.doc.pageColor);
     const b = this.bg.style;
     if (bg === 'plain') {
       b.backgroundImage = 'none';
@@ -412,7 +443,9 @@ export class InkEngine {
     this.world.style.willChange = 'transform';
     const tx = m * (1 - s) + z * (rv.x - x);
     const ty = m * (1 - s) + z * (rv.y - y);
-    this.staticCanvas.style.transform = tx === 0 && ty === 0 && s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
+    const t = tx === 0 && ty === 0 && s === 1 ? '' : `translate(${tx}px, ${ty}px) scale(${s})`;
+    this.staticCanvas.style.transform = t;
+    this.hlCanvas.style.transform = t;
     clearTimeout(this.settleTimer);
     this.settleTimer = window.setTimeout(() => {
       const v = this.view;
@@ -537,6 +570,7 @@ export class InkEngine {
 
   private onDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
+    this.lastPointerType = e.pointerType;
     if (target.closest('.no-ink')) return; // floating toolbars etc.
 
     if (e.pointerType === 'pen') this.penNear = performance.now();
@@ -558,9 +592,13 @@ export class InkEngine {
         } else if (kind === 'text' && target.closest('.item-text .body')) {
           this.touches.delete(e.pointerId); // let the text box handle it
         } else {
-          this.gesture = { kind: 'pan', id: e.pointerId, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y };
+          this.gesture = { kind: 'pan', id: e.pointerId, sx: p.x, sy: p.y, vx: this.view.x, vy: this.view.y, t0: performance.now(), moved: false, touch: true };
+          // touch and hold (without moving): menu with Paste, like OneNote
+          clearTimeout(this.holdTimer);
+          this.holdTimer = window.setTimeout(() => this.longPress(e.pointerId, p), 550);
         }
       } else if (this.touches.size === 2) {
+        clearTimeout(this.holdTimer);
         // second finger: switch to pinch, discarding a finger stroke in progress
         if (this.gesture && this.gesture.kind === 'draw') this.liveDirty = true;
         this.gesture = null;
@@ -626,9 +664,12 @@ export class InkEngine {
           style: kind === 'highlighter' ? 'highlighter' : s.style,
           color: s.color,
           width: s.width,
+          ...(kind === 'highlighter' ? { alpha: s.opacity ?? DEFAULT_HIGHLIGHT_OPACITY } : {}),
           pressure,
           touch,
         };
+        // the stroke in progress is blended with the page just like the finished one
+        this.liveCanvas.style.mixBlendMode = kind === 'highlighter' ? highlightBlend(this.pageColor) : '';
         this.clearSelection();
         break;
       }
@@ -767,7 +808,11 @@ export class InkEngine {
         break;
       }
       case 'pan':
-        this.setView({ ...this.view, x: g.vx - (p.x - g.sx) / this.view.zoom, y: g.vy - (p.y - g.sy) / this.view.zoom });
+        if (!g.moved && Math.hypot(p.x - g.sx, p.y - g.sy) > 8) {
+          g.moved = true;
+          clearTimeout(this.holdTimer);
+        }
+        if (g.moved || !g.touch) this.setView({ ...this.view, x: g.vx - (p.x - g.sx) / this.view.zoom, y: g.vy - (p.y - g.sy) / this.view.zoom });
         return;
     }
     this.schedule();
@@ -798,6 +843,17 @@ export class InkEngine {
     const g = this.gesture;
     if (!g || g.id !== e.pointerId) return;
     this.gesture = null;
+    if (g.kind === 'pan') clearTimeout(this.holdTimer);
+    // a quick finger tap: select the block or picture under the finger (its toolbar appears),
+    // or put away the current selection when tapping empty paper
+    if (g.kind === 'pan' && g.touch && !g.moved && !cancelled && performance.now() - (g.t0 ?? 0) < 500) {
+      const p = this.local(e);
+      const pp = this.screenToPage(p.x, p.y);
+      const hit = this.hitItem(pp.x, pp.y);
+      if (hit) this.selectWith(new Set(), new Set([hit.id]));
+      else this.clearSelection();
+      return;
+    }
     if (cancelled && g.kind === 'draw') {
       this.liveDirty = true;
       this.schedule();
@@ -818,14 +874,12 @@ export class InkEngine {
         this.finishLasso(g.poly);
         break;
       case 'move':
+        // the block stays selected afterwards, so its toolbar (copy, cut, delete, open in Bible …) can be used
         if (g.moved) this.transformSelection(g.dx, g.dy, 1, 0, 0);
         else {
           this.moveItemsDom(0, 0, 1);
           this.staticDirty = true;
-          g.tap?.();
         }
-        // a block dragged by its handle while drawing does not stay selected
-        if (g.transient) this.clearSelection();
         break;
       case 'width': {
         const it = this.items.find((i) => i.id === g.item);
@@ -955,7 +1009,7 @@ export class InkEngine {
     this.prepare(ctx);
     this.liveHasContent = true;
     const path = buildPath({ style: g.style, width: g.width, shape: false, pressure: true, pts });
-    drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color }, this.pageColor);
+    drawPath(ctx, path, { style: g.style, width: g.width, shape: false, color: g.color, alpha: g.alpha }, this.pageColor);
   }
 
   /** true while the user is writing or has just been – autosave waits for a pause */
@@ -974,23 +1028,27 @@ export class InkEngine {
       // the stored values are the (filtered) pen pressure, or a constant 0.5 for mouse/finger
       pressure: true,
       pts: new Float32Array(pts),
+      ...(g.alpha !== undefined ? { alpha: g.alpha } : {}),
     });
     // swap the live stroke for the committed one in the same frame (no flicker)
     this.lctx.setTransform(1, 0, 0, 1, 0, 0);
     if (g.box) this.lctx.clearRect(g.box.x0, g.box.y0, g.box.x1 - g.box.x0, g.box.y1 - g.box.y0);
     const before = this.snap();
     const strokes = [...this.strokes, s];
-    // draw just the new stroke on the static layer (no full redraw) unless it is a highlighter,
-    // which must stay underneath existing ink
-    const quick = s.style !== 'highlighter' && !this.staticDirty;
+    // draw just the new stroke (no full redraw); highlighters have their own layer under the ink
+    const quick = !this.staticDirty;
     this.undoStack.push({ before, after: { strokes, items: this.items } });
     if (this.undoStack.length > 300) this.undoStack.shift();
     this.redoStack = [];
     this.strokes = strokes;
     if (quick) {
-      this.prepareStatic(this.sctx);
-      drawStroke(this.sctx, s, this.pageColor);
+      const hl = s.style === 'highlighter';
+      const ctx = hl ? this.hctx : this.sctx;
+      this.prepareStatic(ctx);
+      drawStroke(ctx, s, this.pageColor);
+      if (hl) this.hlCanvas.style.display = '';
     } else this.staticDirty = true;
+    this.liveCanvas.style.mixBlendMode = '';
     this.changed();
   }
 
@@ -1173,10 +1231,9 @@ export class InkEngine {
 
   /**
    * Start dragging a text box / verse block by its handle – works with every tool,
-   * so a verse can be moved without switching to the lasso. `onTap` runs if the
-   * handle is only tapped (not dragged).
+   * so a verse can be moved without switching to the lasso. A tap just selects it.
    */
-  beginItemDrag(e: PointerEvent, itemId: string, mode: 'move' | 'width', onTap?: () => void) {
+  beginItemDrag(e: PointerEvent, itemId: string, mode: 'move' | 'width') {
     const it = this.items.find((i) => i.id === itemId);
     if (!it) return;
     e.preventDefault();
@@ -1201,11 +1258,29 @@ export class InkEngine {
       dx: 0,
       dy: 0,
       moved: false,
-      tap: onTap,
-      transient: this.tool.kind !== 'lasso',
     };
     this.staticDirty = true;
     this.schedule();
+  }
+
+  private longPress(pointerId: number, at: { x: number; y: number }) {
+    const g = this.gesture;
+    if (g?.kind !== 'pan' || g.id !== pointerId || g.moved) return;
+    this.gesture = null;
+    this.openContextMenu(at);
+  }
+
+  /** at a screen point: select the item there, or offer the Paste menu on empty paper */
+  private openContextMenu(at: { x: number; y: number }) {
+    const pp = this.screenToPage(at.x, at.y);
+    const hit = this.hitItem(pp.x, pp.y);
+    if (hit) {
+      this.selectWith(new Set(), new Set([hit.id]));
+      return;
+    }
+    this.clearSelection();
+    this.lastTap = pp;
+    this.cb.onContextMenu?.({ left: at.x, top: at.y, x: pp.x, y: pp.y });
   }
 
   /** select everything (Ctrl+A) */
@@ -1324,12 +1399,22 @@ export class InkEngine {
     return !!clipboard;
   }
 
-  /** paste the internal clipboard; assets for pictures must already be in the doc */
-  paste() {
+  /** paste the internal clipboard (next to the original, or with its top-left at `at`) */
+  paste(at?: { x: number; y: number }) {
     if (!clipboard) return false;
-    const off = 24 / this.view.zoom;
-    const strokes = clipboard.strokes.map((s) => makeStroke({ ...s, id: undefined, pts: this.transformPts(s.pts, off, off, 1, 0, 0) }));
-    const items = clipboard.items.map((i) => ({ ...i, id: newId(), x: i.x + off, y: i.y + off }));
+    let dx = 24 / this.view.zoom,
+      dy = dx;
+    if (at) {
+      let b: BBox | null = null;
+      for (const s of clipboard.strokes) b = union(b, s.bbox);
+      for (const i of clipboard.items) b = union(b, itemBBox(i));
+      if (b) {
+        dx = at.x - b.x0;
+        dy = at.y - b.y0;
+      }
+    }
+    const strokes = clipboard.strokes.map((s) => makeStroke({ ...s, id: undefined, pts: this.transformPts(s.pts, dx, dy, 1, 0, 0) }));
+    const items = clipboard.items.map((i) => ({ ...i, id: newId(), x: i.x + dx, y: i.y + dy }));
     this.commit(this.snap(), { strokes: [...this.strokes, ...strokes], items: [...this.items, ...items] });
     this.selectWith(new Set(strokes.map((s) => s.id)), new Set(items.map((i) => i.id)));
     clipboard = { strokes, items };
@@ -1555,24 +1640,37 @@ export class InkEngine {
     this.world.style.willChange = '';
     this.rv = { ...this.view };
     this.staticCanvas.style.transform = '';
+    this.hlCanvas.style.transform = '';
     const ctx = this.sctx;
+    const hctx = this.hctx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.staticCanvas.width, this.staticCanvas.height);
+    hctx.setTransform(1, 0, 0, 1, 0, 0);
+    hctx.clearRect(0, 0, this.hlCanvas.width, this.hlCanvas.height);
     if (!this.doc) return;
     this.prepareStatic(ctx);
+    this.prepareStatic(hctx);
     const v = this.visible();
     const mz = this.margin / this.view.zoom;
     const vis: BBox = { x0: v.x0 - mz, y0: v.y0 - mz, x1: v.x1 + mz, y1: v.y1 + mz };
     const hidden = this.hiddenForDrag();
     const page = this.pageColor;
-    // highlighters first, so pen ink stays on top of them
-    for (const s of this.strokes) if (s.style === 'highlighter' && intersects(s.bbox, vis) && !hidden?.has(s.id)) drawStroke(ctx, s, page);
-    for (const s of this.strokes) if (s.style !== 'highlighter' && intersects(s.bbox, vis) && !hidden?.has(s.id)) drawStroke(ctx, s, page);
+    let hl = false;
+    for (const s of this.strokes) {
+      if (!intersects(s.bbox, vis) || hidden?.has(s.id)) continue;
+      if (s.style === 'highlighter') {
+        drawStroke(hctx, s, page);
+        hl = true;
+      } else drawStroke(ctx, s, page);
+    }
+    // an empty blended layer still costs the graphics chip work, so hide it when unused
+    this.hlCanvas.style.display = hl ? '' : 'none';
   }
 
   private renderLive() {
     this.liveDirty = false;
     const g0 = this.gesture;
+    if (g0?.kind !== 'draw' && this.liveCanvas.style.mixBlendMode) this.liveCanvas.style.mixBlendMode = '';
     const needed =
       !!this.doc &&
       (!!this.sel || (!!g0 && g0.kind !== 'pan') || (!!this.hover && this.tool.kind === 'eraser'));

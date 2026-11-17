@@ -6,7 +6,7 @@
 
 import { itemBBox, intersects, union } from '../ink/geometry';
 import type { BBox, NoteDoc, PageColor } from '../ink/model';
-import { drawStroke, isDarkPage, PAGE_COLORS } from '../ink/render';
+import { drawStroke, highlightBlend, isDarkPage, PAGE_COLORS } from '../ink/render';
 
 export interface ExportOptions {
   /** print on white paper even if the note uses dark/black paper */
@@ -138,7 +138,10 @@ export async function renderRegion(doc: NoteDoc, region: BBox, scale: number, op
   }
 
   // ink on top (highlighters underneath the pen ink)
+  // like on screen, highlighters are blended with the paper, so the words under them stay readable
+  ctx.globalCompositeOperation = highlightBlend(page);
   for (const s of doc.strokes) if (s.style === 'highlighter' && intersects(s.bbox, region)) drawStroke(ctx, s, page);
+  ctx.globalCompositeOperation = 'source-over';
   for (const s of doc.strokes) if (s.style !== 'highlighter' && intersects(s.bbox, region)) drawStroke(ctx, s, page);
   return canvas;
 }

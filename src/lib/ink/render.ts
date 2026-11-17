@@ -20,9 +20,6 @@ const STYLES: Record<PenStyle, StyleDef> = {
   highlighter: { opts: { thinning: 0, smoothing: 0.5, streamline: 0 }, alpha: 0.36 },
 };
 
-export function styleAlpha(style: PenStyle) {
-  return STYLES[style].alpha;
-}
 
 const pathCache = new WeakMap<Stroke, Path2D>();
 
@@ -131,15 +128,24 @@ export function displayColor(color: string, page: PageColor) {
   return c;
 }
 
+/**
+ * How highlighter strokes are blended with the page: like a real highlighter pen the colour
+ * darkens the paper but never covers the words (multiply); on dark paper it lightens instead.
+ */
+export function highlightBlend(page: PageColor): GlobalCompositeOperation {
+  return isDarkPage(page) ? 'screen' : 'multiply';
+}
+
+export const DEFAULT_HIGHLIGHT_OPACITY = 0.4;
+
 export function drawPath(
   ctx: CanvasRenderingContext2D,
   path: Path2D,
-  s: Pick<Stroke, 'style' | 'width' | 'shape' | 'color'>,
+  s: Pick<Stroke, 'style' | 'width' | 'shape' | 'color'> & { alpha?: number },
   page: PageColor,
 ) {
   const color = displayColor(s.color, page);
-  // highlighters need a bit more strength to show on dark paper
-  ctx.globalAlpha = s.style === 'highlighter' && isDarkPage(page) ? 0.5 : STYLES[s.style].alpha;
+  ctx.globalAlpha = s.alpha ?? (s.style === 'highlighter' ? DEFAULT_HIGHLIGHT_OPACITY : STYLES[s.style].alpha);
   if (s.shape) {
     ctx.strokeStyle = color;
     ctx.lineWidth = s.width;

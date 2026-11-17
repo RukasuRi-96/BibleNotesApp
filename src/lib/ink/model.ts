@@ -22,6 +22,8 @@ export interface Stroke {
   pressure: boolean;
   /** packed x, y, pressure triplets */
   pts: Float32Array;
+  /** opacity 0..1 (highlighters); undefined = the style's default */
+  alpha?: number;
   bbox: BBox;
 }
 

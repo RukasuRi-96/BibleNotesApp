@@ -9,6 +9,8 @@ export interface PenPreset {
   style: PenStyle;
   color: string;
   width: number;
+  /** highlighters: how strong the colour is (0.1 – 0.8) */
+  opacity?: number;
 }
 
 export type PaneType = 'bible' | 'dictionary' | 'search' | 'commentary';
@@ -86,10 +88,10 @@ const DEFAULTS: Prefs = {
   ],
   activePen: 0,
   highlighters: [
-    { style: 'highlighter', color: '#ffe11a', width: 18 },
-    { style: 'highlighter', color: '#7cf26a', width: 18 },
-    { style: 'highlighter', color: '#ff8ad8', width: 18 },
-    { style: 'highlighter', color: '#62d5ff', width: 18 },
+    { style: 'highlighter', color: '#ffe11a', width: 18, opacity: 0.4 },
+    { style: 'highlighter', color: '#7cf26a', width: 18, opacity: 0.4 },
+    { style: 'highlighter', color: '#ff8ad8', width: 18, opacity: 0.4 },
+    { style: 'highlighter', color: '#62d5ff', width: 18, opacity: 0.4 },
   ],
   activeHighlighter: 0,
   tool: 'pen',
@@ -137,6 +139,8 @@ function load(): Prefs {
       merged.prefsVersion = 2;
     }
     delete (merged as unknown as Record<string, unknown>).notesOpen;
+    // highlighters saved before the strength setting existed
+    merged.highlighters = merged.highlighters.map((h) => ({ ...h, opacity: h.opacity ?? 0.4 }));
     return merged;
   } catch {
     return structuredClone(DEFAULTS);

@@ -49,12 +49,14 @@ function wave(x, y, w, n = 40) {
 
 async function strokeCount(page) {
   // number of strokes in the saved file is checked separately; here count non-empty canvas pixels
+  // (the pen ink layer plus the highlighter layer underneath it)
   return page.evaluate(() => {
-    const c = document.querySelectorAll('canvas.ink')[0];
-    const ctx = c.getContext('2d');
-    const d = ctx.getImageData(0, 0, c.width, c.height).data;
     let n = 0;
-    for (let i = 3; i < d.length; i += 4 * 7) if (d[i] > 0) n++;
+    for (const c of [document.querySelectorAll('canvas.ink')[0], document.querySelector('canvas.hl-ink')]) {
+      if (!c || c.style.display === 'none') continue;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4 * 7) if (d[i] > 0) n++;
+    }
     return n;
   });
 }

@@ -223,6 +223,11 @@
         <input type="range" min="6" max="44" step="1" bind:value={hl.width} />
         <span class="val">{hl.width}</span>
       </label>
+      <label class="row slider" title="How strong the colour is. Words under the highlight always stay readable.">
+        <span>Strength</span>
+        <input type="range" min="0.15" max="0.8" step="0.05" bind:value={hl.opacity} />
+        <span class="val">{Math.round((hl.opacity ?? 0.4) * 100)}%</span>
+      </label>
     {:else if menu === 'eraser'}
       <div class="row">
         <button class="chip" class:on={prefs.eraserMode === 'stroke'} onclick={() => (prefs.eraserMode = 'stroke')}>Whole strokes</button>

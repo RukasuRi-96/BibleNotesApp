@@ -8,8 +8,9 @@
 // ink.bin layout ("BNI1"):
 //   magic "BNI1", varint strokeCount, then per stroke:
 //     u8 style (0 ballpoint, 1 fountain, 2 pencil, 3 highlighter)
-//     u8 flags (bit0 uniform-width shape, bit1 real pen pressure)
+//     u8 flags (bit0 uniform-width shape, bit1 real pen pressure, bit2 own opacity)
 //     u8 r, u8 g, u8 b
+//     if bit2: u8 opacity (0..255)
 //     varint width×10
 //     varint pointCount
 //     pointCount × (zigzag-varint Δx, zigzag-varint Δy)  – coordinates in 1/10 px, delta-coded
@@ -86,11 +87,13 @@ export function encodeInk(strokes: Stroke[]): Uint8Array {
   w.varint(strokes.length);
   for (const s of strokes) {
     w.u8(Math.max(0, STYLES.indexOf(s.style)));
-    w.u8((s.shape ? 1 : 0) | (s.pressure ? 2 : 0));
+    const hasAlpha = typeof s.alpha === 'number';
+    w.u8((s.shape ? 1 : 0) | (s.pressure ? 2 : 0) | (hasAlpha ? 4 : 0));
     const rgb = parseInt(s.color.slice(1, 7), 16) || 0;
     w.u8(rgb >> 16);
     w.u8(rgb >> 8);
     w.u8(rgb);
+    if (hasAlpha) w.u8(Math.round(Math.min(1, Math.max(0, s.alpha!)) * 255));
     w.varint(Math.round(s.width * 10));
     const n = s.pts.length / 3;
     w.varint(n);
@@ -119,6 +122,7 @@ export function decodeInk(bytes: Uint8Array): Stroke[] {
     const style = STYLES[r.u8()] ?? 'ballpoint';
     const flags = r.u8();
     const rgb = (r.u8() << 16) | (r.u8() << 8) | r.u8();
+    const alpha = flags & 4 ? r.u8() / 255 : undefined;
     const width = r.varint() / 10;
     const n = r.varint();
     const pts = new Float32Array(n * 3);
@@ -141,6 +145,7 @@ export function decodeInk(bytes: Uint8Array): Stroke[] {
       shape: (flags & 1) !== 0,
       pressure,
       pts,
+      ...(alpha !== undefined ? { alpha } : {}),
       bbox: computeBBox(pts, width),
     });
   }

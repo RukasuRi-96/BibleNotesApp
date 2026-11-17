@@ -34,6 +34,12 @@ async function pen(cdp, pts) {
 
   await page.goto(BASE);
   await page.waitForSelector('.v[data-v="1"]');
+  // notes left over from an earlier run would take the names used below
+  for (const e of (await call('notes_list')).entries) {
+    if (!e.isDir && e.name.startsWith('Sync ')) await call('note_delete', { path: e.path });
+  }
+  await page.reload();
+  await page.waitForSelector('.v[data-v="1"]');
 
   // a note with a verse block = "the version from the other device"
   await page.keyboard.press('Control+n');

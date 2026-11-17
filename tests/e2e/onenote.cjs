@@ -142,14 +142,17 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   const v3 = await box(page, '.item-text.verse');
   check('verse block width can be changed', v3.width > v2.width + 80, `${Math.round(v2.width)} -> ${Math.round(v3.width)}`);
 
-  // tapping the reference opens the passage
+  // tapping the reference selects the block; its toolbar opens the passage
   await page.fill('input[aria-label="Go to reference"]', 'John 1');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   const r2 = await box(page, '.item-text.verse .vref');
   await pen(cdp, [[r2.x + 40, r2.y + r2.height / 2], [r2.x + 41, r2.y + r2.height / 2]]);
   await page.waitForTimeout(200);
+  check('tapping the reference bar selects the block', (await page.locator('.viewport .selbar').count()) === 1);
+  await page.click('.viewport .selbar button[title="Open in Bible"]');
+  await page.waitForTimeout(200);
   const where = (await page.locator('.where').textContent()).trim();
-  check('tapping the reference bar opens it in the Bible', where === 'Psalms 23', where);
+  check('"Open in Bible" shows the passage', where === 'Psalms 23', where);
 
   // ---------------------------------------------------------- copy verses as text
   await page.fill('input[aria-label="Go to reference"]', 'John 3:16-17');

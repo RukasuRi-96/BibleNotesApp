@@ -37,6 +37,20 @@ describe('ink encoding', () => {
     expect(back[1].pts[3]).toBeCloseTo(300, 1);
   });
 
+  it('keeps the strength of a highlighter stroke', () => {
+    const pts = new Float32Array([10, 10, 0.5, 80, 12, 0.5]);
+    const strokes = [
+      makeStroke({ style: 'highlighter', color: '#ffe11a', width: 18, shape: false, pressure: true, pts, alpha: 0.25 }),
+      makeStroke({ style: 'highlighter', color: '#ffe11a', width: 18, shape: false, pressure: true, pts }),
+      makeStroke({ style: 'ballpoint', color: '#000000', width: 2, shape: false, pressure: true, pts }),
+    ];
+    const back = decodeInk(encodeInk(strokes));
+    expect(back[0].alpha).toBeCloseTo(0.25, 2);
+    expect(back[1].alpha).toBeUndefined();
+    expect(back[2].alpha).toBeUndefined();
+    expect(back[2].pts[3]).toBeCloseTo(80, 1);
+  });
+
   it('is compact: a page of handwriting is small', () => {
     const doc = newDoc('Size test');
     for (let i = 0; i < 600; i++) {

@@ -45,8 +45,9 @@ All integers are little-endian *varints* (7 bits per byte, high bit = more). *zi
 varint   strokeCount
 repeat strokeCount times:
   u8     style               0 ballpoint, 1 fountain, 2 pencil, 3 highlighter
-  u8     flags               bit 0: uniform-width shape, bit 1: has pen pressure
+  u8     flags               bit 0: uniform-width shape, bit 1: has pen pressure, bit 2: own opacity
   u8×3   colour r, g, b
+  if flags bit 2: u8 opacity (0–255; highlighter strength, otherwise the style's default)
   varint width × 10
   varint pointCount
   pointCount × (zigzag Δx, zigzag Δy)   in 1/10 page unit, relative to the previous point
@@ -54,6 +55,6 @@ repeat strokeCount times:
   if flags bit 1: pointCount × u8 pressure (0–255)
 ```
 
-Highlighter strokes are drawn below all other ink. Pen strokes are rendered from points and pressure with [perfect-freehand](https://github.com/steveruizok/perfect-freehand), using the style's thinning/smoothing settings in `src/lib/ink/render.ts`. Shapes are polylines with uniform width.
+Highlighter strokes are drawn below all other ink and blended with the page like a real highlighter (multiply on light paper, screen on dark paper), so text under them stays readable. Bit 2 was added later; strokes without it are stored exactly as before. Pen strokes are rendered from points and pressure with [perfect-freehand](https://github.com/steveruizok/perfect-freehand), using the style's thinning/smoothing settings in `src/lib/ink/render.ts`. Shapes are polylines with uniform width.
 
 A reader must ignore unknown JSON fields and unknown ZIP entries. Writers increase `version` only for incompatible changes.

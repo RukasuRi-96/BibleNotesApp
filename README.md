@@ -14,13 +14,15 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
   - Tiny pen jitter is filtered out (Settings → *Ink smoothing*: Off / Light / Strong).
   - The stroke never changes shape when you lift the pen.
   - While the pen hovers you see a small dot in the pen's colour, not a cross.
-- Highlighters always sit *under* your ink.
+- Highlighters work like a real highlighter pen: they sit *under* your ink, and the words they cover stay sharp and readable. Tap the selected highlighter again to change its colour, size and **strength** (how see-through it is).
 - Eraser: whole strokes or precise. The eraser on top of the Surface Pen just works.
 - Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.
 - Lasso selection: move, resize, recolour, copy, cut, duplicate and delete.
 - Typed text boxes with bold, italic, underline, lists, colours and highlighting. Or just start typing anywhere.
 - Pictures: insert, paste or drag-and-drop. Large photos are shrunk automatically.
 - Zoom with Ctrl+wheel, pinch or the zoom buttons. One finger scrolls and two fingers zoom. Palm rejection ignores your hand while the pen is near the screen.
+- **Finger taps:** tap a verse block, picture or text box to select it. Its toolbar (Open in Bible, edit, duplicate, copy, cut, delete) stays until you tap somewhere else.
+- **Touch and hold** on empty paper for *Paste*, like OneNote. It pastes text, a picture or ink you copied, right where your finger is. Right-click does the same with a mouse.
 - Ruled, grid, dotted or plain paper in white, cream, dark grey or **black**. On dark or black paper your ink and typed text are shown bright, as in OneNote: black becomes white, dark blue becomes light blue, and so on.
 - Unlimited undo/redo and automatic saving. You never press Save.
 - **My notes**: a pop-out list of your earlier notes and folders. It stays out of the way while you write and closes when you pick a note or start writing.
@@ -35,7 +37,7 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
 - Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation), **Copy text** or **Copy all** (the text of every open version). You can also drag verses into the note.
 - **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
-- Inserted verse blocks can be **moved by dragging their reference bar**, even while the pen tool is selected. Drag the corner handle to make them wider. Tap the reference to jump back to that passage.
+- Inserted verse blocks can be **moved by dragging their reference bar**, even while the pen tool is selected. Drag the corner handle to make them wider. Tap a block to select it; its toolbar has *Open in Bible*, copy, cut, duplicate and delete.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
 - Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
@@ -78,6 +80,9 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
 | Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the corner handle to resize |
 | Move a verse block | Drag its blue reference bar (works with any tool). Drag the corner square to change its width |
+| Verse block options | Tap the block (finger or pen) for its toolbar: Open in Bible, copy, cut, duplicate, delete |
+| Paste | Touch and hold on empty paper → *Paste* (or right-click, or Ctrl+V) |
+| Lighter highlighter | Tap the selected highlighter again → *Strength* |
 | Move a text box | With the Text or Lasso tool, drag the bar that appears above it |
 | Type | Text tool, then tap where you want to type – or simply start typing on the keyboard |
 | Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |

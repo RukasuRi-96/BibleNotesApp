@@ -6,7 +6,8 @@
   import { markDirty, registerEngine } from '../notes/session.svelte';
   import { bibleBridge, notesBridge, toast } from '../state.svelte';
   import { errorText } from '../backend';
-  import { Trash2, Copy, Scissors, BookOpen, Type, CopyPlus, GripVertical } from '@lucide/svelte';
+  import { readClipboard } from '../clipboard';
+  import { Trash2, Copy, Scissors, BookOpen, Type, CopyPlus, GripVertical, ClipboardPaste } from '@lucide/svelte';
 
   interface Props {
     tool: ToolState;
@@ -27,6 +28,9 @@
   let urls = new AssetUrls();
   let urlVersion = $state(0);
   let dropActive = $state(false);
+  /** touch-and-hold / right-click menu: screen position and page point */
+  let ctxMenu = $state<{ left: number; top: number; x: number; y: number } | null>(null);
+  let pasting = $state(false);
 
   const RECOLOR = ['#1b1b1b', '#1f4fd1', '#c62828', '#2e7d32', '#ef6c00', '#6a1b9a'];
   const CLIP_MARK = '⁣bible-notes-clipboard';
@@ -43,7 +47,11 @@
           items = it;
         },
         onView: (v, byUser) => onView(v, byUser),
-        onSelection: (s) => (selection = s),
+        onSelection: (s) => {
+          selection = s;
+          if (s) ctxMenu = null;
+        },
+        onContextMenu: (at) => (ctxMenu = at),
         onHistory: (u, r) => onHistory(u, r),
         focusText: (id, atEnd) => void focusText(id, atEnd),
         openVerse: (item) => bibleBridge.openVerseItem?.(item),
@@ -193,6 +201,38 @@
     }
   }
 
+  /** Paste at a point on the page: ink copied in this app, or a picture / text from the clipboard */
+  async function pasteAt(at: { x: number; y: number }) {
+    if (!engine || pasting) return;
+    pasting = true;
+    try {
+      const clip = await readClipboard();
+      if (clip.text === CLIP_MARK && engine.canPaste) {
+        engine.paste(at);
+      } else if (clip.image) {
+        const img = await prepareImage(clip.image);
+        engine.addAsset({ id: img.id, mime: img.mime, data: img.data });
+        const scale = Math.min(1, 520 / img.width);
+        engine.insertImage(img.id, img.width, img.height, at.x + (img.width * scale) / 2, at.y + (img.height * scale) / 2);
+      } else if (clip.text && clip.text.trim() && clip.text !== CLIP_MARK) {
+        engine.insertText(at.x, at.y + 12, textToHtml(clip.text));
+      } else if (engine.canPaste) {
+        engine.paste(at);
+      } else {
+        toast('Nothing to paste – copy some text, a picture or ink first.');
+      }
+    } catch (e) {
+      toast(`Could not paste: ${errorText(e)}`, 'error');
+    } finally {
+      pasting = false;
+      ctxMenu = null;
+    }
+  }
+
+  function onWindowDown(e: PointerEvent) {
+    if (ctxMenu && !(e.target as HTMLElement).closest('.ctxmenu')) ctxMenu = null;
+  }
+
   function onDragOver(e: DragEvent) {
     const types = e.dataTransfer?.types ?? [];
     if (types.includes('application/x-biblenotes-verse') || types.includes('Files')) {
@@ -264,6 +304,8 @@
   }
 </script>
 
+<svelte:window onpointerdown={onWindowDown} />
+
 <div
   class="viewport"
   class:drop={dropActive}
@@ -283,8 +325,8 @@
             <button
               class="vref"
               type="button"
-              title="Drag to move · tap to open in the Bible"
-              onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move', () => bibleBridge.openVerseItem?.(it))}
+              title="Drag to move · tap to select (then “Open in Bible”)"
+              onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move')}
               onclick={(e) => e.detail === 0 && bibleBridge.openVerseItem?.(it)}
             >
               <GripVertical size={14} />
@@ -315,6 +357,12 @@
   </div>
   <canvas class="ink" bind:this={staticCanvas}></canvas>
   <canvas class="ink" bind:this={liveCanvas}></canvas>
+
+  {#if ctxMenu}
+    <div class="ctxmenu no-ink" style="left:{Math.max(8, ctxMenu.left - 20)}px; top:{Math.max(8, ctxMenu.top - 64)}px">
+      <button onclick={() => ctxMenu && pasteAt(ctxMenu)} disabled={pasting}><ClipboardPaste size={18} /> Paste</button>
+    </div>
+  {/if}
 
   {#if selection}
     <div class="selbar no-ink" style={selBarStyle(selection)}>
@@ -519,6 +567,32 @@
     opacity: 0.75;
     font-size: 11px;
     letter-spacing: 0.04em;
+  }
+  .ctxmenu {
+    position: absolute;
+    z-index: 6;
+    display: flex;
+    padding: 4px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+  }
+  .ctxmenu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    font: 600 15px var(--ui-font);
+  }
+  .ctxmenu button:hover {
+    background: var(--hover);
   }
   .selbar {
     position: absolute;

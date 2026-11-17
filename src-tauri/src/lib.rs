@@ -104,6 +104,7 @@ fn open_folder(state: State<'_, AppState>, which: String) -> Result<(), String> 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let docs = app.path().document_dir().or_else(|_| app.path().home_dir())?;
             let base = docs.join("Bible Notes");
