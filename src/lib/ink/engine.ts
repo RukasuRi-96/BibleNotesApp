@@ -126,6 +126,7 @@ interface Selection {
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 const HANDLE = 14; // screen px
+const HANDLE_TOUCH = 30; // the resize handle's reach for a finger
 
 let clipboard: { strokes: Stroke[]; items: Item[] } | null = null;
 
@@ -568,9 +569,15 @@ export class InkEngine {
 
   // ------------------------------------------------------------------ pointer input
 
+  /** lets the page style the handles for the input in use (the pen writes over them) */
+  private markInput(e: PointerEvent) {
+    if (this.viewport.dataset.input !== e.pointerType) this.viewport.dataset.input = e.pointerType;
+  }
+
   private onDown(e: PointerEvent) {
     const target = e.target as HTMLElement;
     this.lastPointerType = e.pointerType;
+    this.markInput(e);
     if (target.closest('.no-ink')) return; // floating toolbars etc.
 
     if (e.pointerType === 'pen') this.penNear = performance.now();
@@ -585,7 +592,11 @@ export class InkEngine {
       if (this.touches.size === 1) {
         const kind = this.tool.kind;
         const inkTool = kind === 'pen' || kind === 'highlighter' || kind === 'eraser' || kind === 'shape';
-        if (this.tool.fingerDraws && inkTool) {
+        if (this.grabSelection(e.pointerId, this.screenToPage(p.x, p.y), true)) {
+          // the finger moves or resizes what is selected (tap a picture or block first to select it)
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          this.commitTextEdit();
+        } else if (this.tool.fingerDraws && inkTool) {
           this.begin(e, kind, true);
         } else if (kind === 'lasso' && this.tool.fingerDraws) {
           this.begin(e, kind, true);
@@ -599,9 +610,8 @@ export class InkEngine {
         }
       } else if (this.touches.size === 2) {
         clearTimeout(this.holdTimer);
-        // second finger: switch to pinch, discarding a finger stroke in progress
-        if (this.gesture && this.gesture.kind === 'draw') this.liveDirty = true;
-        this.gesture = null;
+        // second finger: switch to pinch, discarding a finger stroke or move in progress
+        this.abortGesture();
         const [a, b] = [...this.touches.values()];
         const cx = (a.x + b.x) / 2,
           cy = (a.y + b.y) / 2;
@@ -624,7 +634,7 @@ export class InkEngine {
 
     const kind = this.effectiveTool(e);
     if (kind === 'text') {
-      if (target.closest('.item-text .body') || target.closest('.vref')) return; // typing / clicking inside a text box
+      if (target.closest('.item-text .body, .vref, .grip, .wgrip')) return; // typing / clicking inside a text box
       e.preventDefault();
       // the box is created on pointer-up: focusing it now would be undone by the click's own focus handling
       const p = this.local(e);
@@ -684,19 +694,7 @@ export class InkEngine {
         break;
       case 'lasso': {
         // grab a handle or the current selection, pick an item, or start a new lasso
-        if (this.sel) {
-          const b = this.sel.bbox;
-          const hs = HANDLE / this.view.zoom;
-          if (Math.abs(pp.x - b.x1) < hs && Math.abs(pp.y - b.y1) < hs) {
-            this.gesture = { kind: 'scale', id: e.pointerId, ax: b.x0, ay: b.y0, bx: b.x1, by: b.y1, f: 1 };
-            break;
-          }
-          if (contains(b, pp.x, pp.y, 4 / this.view.zoom)) {
-            this.gesture = { kind: 'move', id: e.pointerId, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
-            this.staticDirty = true;
-            break;
-          }
-        }
+        if (this.grabSelection(e.pointerId, pp, touch)) break;
         const hit = this.hitItem(pp.x, pp.y);
         if (hit) {
           this.selectWith(new Set(), new Set([hit.id]));
@@ -717,6 +715,7 @@ export class InkEngine {
   }
 
   private onMove(e: PointerEvent) {
+    this.markInput(e);
     if (e.pointerType === 'pen') this.penNear = performance.now();
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, this.local(e));
@@ -1236,6 +1235,20 @@ export class InkEngine {
   beginItemDrag(e: PointerEvent, itemId: string, mode: 'move' | 'width') {
     const it = this.items.find((i) => i.id === itemId);
     if (!it) return;
+    // the pen writes over blocks and pictures; it moves or resizes them only with the lasso
+    // (lasso tool or the pen's side button). The event goes on to the page, which draws ink.
+    if (e.pointerType === 'pen' && this.effectiveTool(e) !== 'lasso') return;
+    this.markInput(e);
+    this.lastPointerType = e.pointerType;
+    if (e.pointerType === 'touch') {
+      // (the page's own handler may already have seen this finger and started panning)
+      const others = [...this.touches.keys()].some((id) => id !== e.pointerId);
+      const palm = (this.gesture?.kind === 'draw' && !this.gesture.touch) || performance.now() - this.penNear < 600;
+      // a second finger zooms; the resting palm while writing is ignored
+      if (others || this.pinch || palm) return;
+      this.touches.set(e.pointerId, this.local(e));
+      clearTimeout(this.holdTimer);
+    }
     e.preventDefault();
     e.stopPropagation();
     if (this.textEditBefore?.id === itemId) {
@@ -1260,6 +1273,42 @@ export class InkEngine {
       moved: false,
     };
     this.staticDirty = true;
+    this.schedule();
+  }
+
+  /**
+   * Start moving the selection, or resizing it by its corner handle, if the point is on it.
+   * Fingers get a larger handle.
+   */
+  private grabSelection(id: number, pp: { x: number; y: number }, touch: boolean): boolean {
+    if (!this.sel) return false;
+    const b = this.sel.bbox;
+    const hs = (touch ? HANDLE_TOUCH : HANDLE) / this.view.zoom;
+    if (Math.abs(pp.x - b.x1) < hs && Math.abs(pp.y - b.y1) < hs) {
+      this.gesture = { kind: 'scale', id, ax: b.x0, ay: b.y0, bx: b.x1, by: b.y1, f: 1 };
+    } else if (contains(b, pp.x, pp.y, 4 / this.view.zoom)) {
+      this.gesture = { kind: 'move', id, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
+      this.staticDirty = true;
+    } else return false;
+    this.liveDirty = true;
+    this.schedule();
+    return true;
+  }
+
+  /** drop the gesture in progress and put everything back where it was */
+  private abortGesture() {
+    const g = this.gesture;
+    if (!g) return;
+    this.gesture = null;
+    if (g.kind === 'move' || g.kind === 'scale') {
+      this.moveItemsDom(0, 0, 1);
+      this.staticDirty = true;
+      this.emitSelection();
+    } else if (g.kind === 'width') {
+      const el = this.world.querySelector<HTMLElement>(`[data-item="${CSS.escape(g.item)}"]`);
+      if (el) el.style.width = `${g.w0}px`;
+    }
+    this.liveDirty = true;
     this.schedule();
   }
 
@@ -1364,7 +1413,7 @@ export class InkEngine {
             x: ox + (it.x - ox) * f + dx,
             y: oy + (it.y - oy) * f + dy,
             w: Math.max(40, it.w * f),
-            h: it.type === 'image' ? it.h * f : it.h,
+            h: it.type === 'image' ? (it.h * Math.max(40, it.w * f)) / it.w : it.h,
           }
         : it,
     );
@@ -1729,10 +1778,14 @@ export class InkEngine {
       ctx.strokeStyle = '#3b5bdb';
       ctx.strokeRect(x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
       ctx.setLineDash([]);
-      const hs = HANDLE / z;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x1 - hs / 2, y1 - hs / 2, hs, hs);
-      ctx.strokeRect(x1 - hs / 2, y1 - hs / 2, hs, hs);
+      // resize handle: a round knob, easy to see and to grab with a finger
+      ctx.beginPath();
+      ctx.arc(x1, y1, 9 / z, 0, Math.PI * 2);
+      ctx.fillStyle = '#3b5bdb';
+      ctx.fill();
+      ctx.lineWidth = 2.5 / z;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
     }
     if (this.hover && (this.tool.kind === 'eraser' || g?.kind === 'erase')) {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);

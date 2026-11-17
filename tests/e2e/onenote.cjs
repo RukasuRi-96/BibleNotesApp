@@ -14,9 +14,9 @@ const check = (name, ok, detail = '') => {
   if (!ok) failures++;
 };
 
-async function pen(cdp, pts, buttons = 1) {
+async function pen(cdp, pts, buttons = 1, button = 'left') {
   const ev = (type, [x, y], b) =>
-    cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: b, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen', force: 0.5 });
+    cdp.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !b ? 'none' : button, buttons: b, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen', force: 0.5 });
   await ev('mouseMoved', pts[0], 0);
   await ev('mousePressed', pts[0], buttons);
   for (const p of pts.slice(1)) await ev('mouseMoved', p, buttons);
@@ -101,48 +101,69 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   const filter = await page.evaluate(() => getComputedStyle(document.querySelector('.item-text')).filter);
   check('typed text is shown light on black paper', filter.includes('invert'), filter);
 
-  // ---------------------------------------------------------- verse block can be moved with the pen tool active
+  // ---------------------------------------------------------- the pen writes over verse blocks; the lasso moves them
   await page.click('button[title^="Pen –"] >> nth=0');
   await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   await page.click('button:has-text("Insert into note")');
   await page.waitForSelector('.item-text.verse');
+  const inkPixels = () =>
+    page.evaluate(() => {
+      const c = document.querySelectorAll('canvas.ink')[0];
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+      return n;
+    });
   const v0 = await box(page, '.item-text.verse');
   const ref = await box(page, '.item-text.verse .vref');
-  const inkBefore = await page.evaluate(() => {
-    const c = document.querySelectorAll('canvas.ink')[0];
-    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
-    return n;
-  });
-  await pen(cdp, Array.from({ length: 12 }, (_, i) => [ref.x + 60 + i * 10, ref.y + ref.height / 2 + i * 15]));
+  const inkBefore = await inkPixels();
+  const dragPath = Array.from({ length: 12 }, (_, i) => [ref.x + 60 + i * 10, ref.y + ref.height / 2 + i * 15]);
+  await pen(cdp, dragPath);
   await page.waitForTimeout(150);
   const v1 = await box(page, '.item-text.verse');
-  check('verse block moves by dragging its reference bar (pen tool active)', v1.y > v0.y + 120 && v1.x > v0.x + 80, `(${v0.x},${v0.y}) -> (${v1.x},${v1.y})`);
-  const inkAfter = await page.evaluate(() => {
-    const c = document.querySelectorAll('canvas.ink')[0];
-    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-    let n = 0;
-    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
-    return n;
-  });
-  check('dragging the block does not draw ink', inkAfter === inkBefore, `${inkBefore} -> ${inkAfter}`);
+  check('the pen does not move a verse block (pen tool)', Math.abs(v1.y - v0.y) < 1 && Math.abs(v1.x - v0.x) < 1, `(${v0.x},${v0.y}) -> (${v1.x},${v1.y})`);
+  check('…it writes over it instead', (await inkPixels()) > inkBefore + 50);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: ref.x + 50, y: ref.y + ref.height / 2, button: 'none', buttons: 0, pointerType: 'pen' });
+  const hoverCursor = await page.evaluate(() => getComputedStyle(document.querySelector('.item-text.verse .vref')).cursor);
+  check('the pen keeps its dot cursor over a verse block', hoverCursor.includes('data:image/svg'), hoverCursor.slice(0, 40));
+  const wg = await box(page, '.item-text.verse .wgrip');
+  await pen(cdp, Array.from({ length: 8 }, (_, i) => [wg.x + 7 + i * 15, wg.y + 7]));
+  check('the pen does not resize a verse block (pen tool)', Math.abs((await box(page, '.item-text.verse')).width - v0.width) < 1);
+  await pen(cdp, [[ref.x + 40, ref.y + ref.height / 2], [ref.x + 41, ref.y + ref.height / 2]]);
+  await page.waitForTimeout(150);
+  check('a pen tap on the reference makes a dot, not a selection', (await page.locator('.viewport .selbar').count()) === 0);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');
+  await page.waitForTimeout(100);
+  check('the ink can be undone', (await inkPixels()) === inkBefore);
+
+  // pen side button = lasso: moves the block
+  await pen(cdp, dragPath, 2, 'right');
+  await page.waitForTimeout(150);
+  const v1b = await box(page, '.item-text.verse');
+  check('pen with the side button moves the block', v1b.y > v0.y + 120 && v1b.x > v0.x + 80, `(${v0.x},${v0.y}) -> (${v1b.x},${v1b.y})`);
   check('pen tool is still active afterwards', (await page.locator('button.on[title^="Pen –"]').count()) === 1);
+  check('moving does not draw ink', (await inkPixels()) === inkBefore);
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(100);
   const v2 = await box(page, '.item-text.verse');
   check('moving can be undone', Math.abs(v2.y - v0.y) < 2, `${v2.y} vs ${v0.y}`);
 
-  // width handle
-  const rr = await box(page, '.item-text.verse .vref');
-  await page.mouse.move(rr.x + 30, rr.y + rr.height / 2); // hovering the block reveals its width handle
+  // lasso tool: the pen moves, resizes and selects
+  await page.click('button[title="Select / lasso"]');
+  await pen(cdp, dragPath);
+  await page.waitForTimeout(150);
+  const v1c = await box(page, '.item-text.verse');
+  check('with the lasso tool the pen moves the block', v1c.y > v0.y + 120, `${v0.y} -> ${v1c.y}`);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
   const g = await box(page, '.item-text.verse .wgrip');
   await pen(cdp, Array.from({ length: 8 }, (_, i) => [g.x + 7 + i * 15, g.y + 7]));
   const v3 = await box(page, '.item-text.verse');
-  check('verse block width can be changed', v3.width > v2.width + 80, `${Math.round(v2.width)} -> ${Math.round(v3.width)}`);
+  check('with the lasso tool the pen changes the width', v3.width > v2.width + 80, `${Math.round(v2.width)} -> ${Math.round(v3.width)}`);
 
-  // tapping the reference selects the block; its toolbar opens the passage
+  // tapping the reference (lasso) selects the block; its toolbar opens the passage
   await page.fill('input[aria-label="Go to reference"]', 'John 1');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   const r2 = await box(page, '.item-text.verse .vref');
@@ -153,6 +174,7 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   await page.waitForTimeout(200);
   const where = (await page.locator('.where').textContent()).trim();
   check('"Open in Bible" shows the passage', where === 'Psalms 23', where);
+  await page.click('button[title^="Pen –"] >> nth=0');
 
   // ---------------------------------------------------------- copy verses as text
   await page.fill('input[aria-label="Go to reference"]', 'John 3:16-17');

@@ -211,10 +211,110 @@ async function pixel(page, x, y) {
   await page.waitForTimeout(300);
   const blend2 = await page.evaluate(() => getComputedStyle(document.querySelector('canvas.hl-ink')).mixBlendMode);
   check('on black paper highlights use a light blend', blend2 === 'screen', blend2);
-  const darkText = await darkest(page, { x: vb.x + 10, y: ly - 6, width: 260, height: 12 });
-  void darkText;
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/touch-highlight-black.png` });
   await page.click('.pagemenu button:has-text("White")').catch(() => {});
+
+  // ---------------------------------------------------------- pictures and blocks: the finger moves and resizes, the pen writes
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+n');
+  await page.waitForTimeout(700);
+  await page.click('button[title^="Pen –"] >> nth=0');
+  const pngBytes = await page.evaluate(async () => {
+    const c = new OffscreenCanvas(400, 300);
+    const x = c.getContext('2d');
+    x.fillStyle = '#4a7bd0';
+    x.fillRect(0, 0, 400, 300);
+    x.fillStyle = '#f2c94c';
+    x.fillRect(100, 80, 200, 140);
+    return Array.from(new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()));
+  });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('button[title="Insert picture"]')]);
+  await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(pngBytes) });
+  await page.waitForSelector('.item-image');
+  const imgPos = () => page.evaluate(() => {
+    const el = document.querySelector('.item-image');
+    return { x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: parseFloat(el.style.width), h: parseFloat(el.style.height) };
+  });
+  const i0 = await imgPos();
+  let ib = await box(page, '.item-image');
+
+  // the pen writes over a picture without moving it
+  await page.click('.titlebox input');
+  await page.keyboard.press('Escape');
+  await pen(cdp, Array.from({ length: 12 }, (_, i) => [ib.x + 40 + i * 12, ib.y + 40 + i * 8]));
+  await page.waitForTimeout(150);
+  const i1 = await imgPos();
+  check('the pen does not move a picture', i1.x === i0.x && i1.y === i0.y);
+  check('…no selection appears either', (await page.locator('.viewport .selbar').count()) === 0);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(800);
+
+  // a finger drag on a picture that is not selected scrolls the page
+  const fingerDrag = async (from, to, steps = 10) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: from[0], y: from[1], id: 1 }] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: from[0] + ((to[0] - from[0]) * i) / steps, y: from[1] + ((to[1] - from[1]) * i) / steps, id: 1 }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(150);
+  };
+  ib = await box(page, '.item-image');
+  await fingerDrag([ib.x + 50, ib.y + 50], [ib.x + 50, ib.y + 20]);
+  const i2 = await imgPos();
+  check('a finger drag on an unselected picture scrolls instead of moving it', i2.x === i0.x && i2.y === i0.y);
+
+  // tap selects; drag moves; the round handle resizes (keeping its shape)
+  ib = await box(page, '.item-image');
+  await fingerTap(cdp, ib.x + 60, ib.y + 60);
+  await page.waitForTimeout(300);
+  check('finger tap selects the picture', (await page.locator('.viewport .selbar').count()) === 1);
+  await fingerDrag([ib.x + 60, ib.y + 60], [ib.x + 180, ib.y + 140]);
+  const i3 = await imgPos();
+  check('the finger moves a selected picture', Math.abs(i3.x - i0.x - 120) < 3 && Math.abs(i3.y - i0.y - 80) < 3, `moved by ${Math.round(i3.x - i0.x)},${Math.round(i3.y - i0.y)}`);
+  ib = await box(page, '.item-image');
+  await fingerDrag([ib.x + ib.width - 4, ib.y + ib.height - 4], [ib.x + ib.width + 116, ib.y + ib.height - 4]);
+  const i4 = await imgPos();
+  check('the finger resizes a selected picture by its corner', i4.w > i3.w + 100, `${Math.round(i3.w)} -> ${Math.round(i4.w)} px wide`);
+  check('…keeping its shape', Math.abs(i4.w / i4.h - i3.w / i3.h) < 0.01, `${(i3.w / i3.h).toFixed(3)} vs ${(i4.w / i4.h).toFixed(3)}`);
+  check('…and its top-left corner', Math.abs(i4.x - i3.x) < 1 && Math.abs(i4.y - i3.y) < 1);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/touch-picture-resized.png` });
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(100);
+  check('resizing can be undone', Math.abs((await imgPos()).w - i3.w) < 0.5);
+  await page.keyboard.press('Escape');
+
+  // verse blocks: the finger drags the reference bar and the width handle
+  await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1');
+  await page.press('input[aria-label="Go to reference"]', 'Enter');
+  await page.waitForSelector('.pane >> nth=0 >> .v[data-v="1"].sel');
+  await page.click('button:has-text("Insert into note")');
+  await page.waitForSelector('.item-text.verse');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(800);
+  const vpos = () => page.evaluate(() => {
+    const el = document.querySelector('.item-text.verse');
+    return { x: parseFloat(el.style.left), y: parseFloat(el.style.top), w: parseFloat(el.style.width) };
+  });
+  const q0 = await vpos();
+  const vr = await box(page, '.item-text.verse .vref');
+  await fingerDrag([vr.x + 60, vr.y + vr.height / 2], [vr.x + 60, vr.y + vr.height / 2 + 150]);
+  const q1 = await vpos();
+  check('the finger moves a verse block by its reference bar', Math.abs(q1.y - q0.y - 150) < 3, `moved by ${Math.round(q1.y - q0.y)}`);
+  const wgb = await box(page, '.item-text.verse .wgrip');
+  await fingerDrag([wgb.x + 7, wgb.y + 7], [wgb.x + 127, wgb.y + 7]);
+  const q2 = await vpos();
+  check('the finger changes the width of a verse block', q2.w > q1.w + 100, `${Math.round(q1.w)} -> ${Math.round(q2.w)}`);
+
+  // two fingers while moving: the move is dropped and the page zooms
+  const vb2 = await box(page, '.item-text.verse .vref');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 8, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 60, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 60, id: 1 }, { x: vb2.x + 160, y: vb2.y + 60, id: 2 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vb2.x + 40, y: vb2.y + 60, id: 1 }, { x: vb2.x + 200, y: vb2.y + 60, id: 2 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.waitForTimeout(200);
+  const q3 = await vpos();
+  check('a second finger cancels the move (the page zooms instead)', Math.abs(q3.y - q2.y) < 1 && Math.abs(q3.x - q2.x) < 1, `${q2.x},${q2.y} -> ${q3.x},${q3.y}`);
 
   check('no page errors', errors.length === 0, errors.join(' | '));
   await browser.close();

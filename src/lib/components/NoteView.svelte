@@ -325,7 +325,7 @@
             <button
               class="vref"
               type="button"
-              title="Drag to move · tap to select (then “Open in Bible”)"
+              title="Tap to select · drag with your finger to move (the pen writes over it; with the lasso the pen moves it too)"
               onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move')}
               onclick={(e) => e.detail === 0 && bibleBridge.openVerseItem?.(it)}
             >
@@ -512,6 +512,20 @@
   .viewport:global([data-tool='text']) .item-text .wgrip,
   .viewport:global([data-tool='lasso']) .item-text .wgrip {
     pointer-events: auto;
+  }
+  /* the pen writes over blocks and pictures: while it is in use (and not the lasso), the handles
+     show no hover effect and keep the pen's dot cursor */
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vref,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .wgrip,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .grip {
+    cursor: inherit;
+  }
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vref:hover {
+    background: none;
+  }
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .item-text:hover .wgrip,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .item-text:hover .grip {
+    opacity: 0;
   }
   .viewport:global([data-tool='text']) .item-text .body:hover {
     box-shadow: 0 0 0 1px rgba(59, 91, 219, 0.35);

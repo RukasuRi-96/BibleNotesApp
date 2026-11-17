@@ -19,9 +19,10 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Lines, arrows, rectangles, ellipses and triangles. Hold Shift for straight angles and squares.
 - Lasso selection: move, resize, recolour, copy, cut, duplicate and delete.
 - Typed text boxes with bold, italic, underline, lists, colours and highlighting. Or just start typing anywhere.
-- Pictures: insert, paste or drag-and-drop. Large photos are shrunk automatically.
+- Pictures: insert, paste or drag-and-drop. Large photos are shrunk automatically. Tap a picture with your finger, then drag it to move it or drag the round handle at its corner to resize it (it keeps its shape).
 - Zoom with Ctrl+wheel, pinch or the zoom buttons. One finger scrolls and two fingers zoom. Palm rejection ignores your hand while the pen is near the screen.
 - **Finger taps:** tap a verse block, picture or text box to select it. Its toolbar (Open in Bible, edit, duplicate, copy, cut, delete) stays until you tap somewhere else.
+- **The pen only writes.** It never moves or resizes verse blocks, pictures or text boxes by accident, so you can write right over a verse. Move and resize them with your finger, or with the pen while using the lasso (the lasso tool, or holding the pen's side button).
 - **Touch and hold** on empty paper for *Paste*, like OneNote. It pastes text, a picture or ink you copied, right where your finger is. Right-click does the same with a mouse.
 - Ruled, grid, dotted or plain paper in white, cream, dark grey or **black**. On dark or black paper your ink and typed text are shown bright, as in OneNote: black becomes white, dark blue becomes light blue, and so on.
 - Unlimited undo/redo and automatic saving. You never press Save.
@@ -37,7 +38,7 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
 - Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation), **Copy text** or **Copy all** (the text of every open version). You can also drag verses into the note.
 - **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
-- Inserted verse blocks can be **moved by dragging their reference bar**, even while the pen tool is selected. Drag the corner handle to make them wider. Tap a block to select it; its toolbar has *Open in Bible*, copy, cut, duplicate and delete.
+- Inserted verse blocks can be **moved with your finger by dragging their reference bar**, and made wider with the corner handle. With the pen you can write over them; to move them with the pen, hold its side button or use the lasso. Tap a block to select it; its toolbar has *Open in Bible*, copy, cut, duplicate and delete.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
 - Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
@@ -78,12 +79,14 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Write | Choose a pen in the toolbar and write |
 | Change pen colour/size | Tap the selected pen again |
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
-| Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the corner handle to resize |
-| Move a verse block | Drag its blue reference bar (works with any tool). Drag the corner square to change its width |
+| Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the round corner handle to resize |
+| Move a verse block | With your finger, drag its blue reference bar (or tap it, then drag it). With the pen: hold the side button, or use the lasso |
+| Change a verse block's width | Drag its corner square with your finger (or with the pen while using the lasso) |
+| Move / resize a picture | Tap it with your finger, then drag it, or drag the round corner handle. With the pen: lasso or side button |
 | Verse block options | Tap the block (finger or pen) for its toolbar: Open in Bible, copy, cut, duplicate, delete |
 | Paste | Touch and hold on empty paper → *Paste* (or right-click, or Ctrl+V) |
 | Lighter highlighter | Tap the selected highlighter again → *Strength* |
-| Move a text box | With the Text or Lasso tool, drag the bar that appears above it |
+| Move a text box | Tap it with your finger, then drag it. With the Text or Lasso tool you can also drag the bar above it |
 | Type | Text tool, then tap where you want to type – or simply start typing on the keyboard |
 | Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |
 | Undo / redo | Ctrl+Z / Ctrl+Y or the arrows at the top |
