@@ -5,6 +5,7 @@ pub mod library;
 pub mod modules;
 pub mod online;
 pub mod text;
+pub mod update;
 
 pub use api::{Core, Settings};
 

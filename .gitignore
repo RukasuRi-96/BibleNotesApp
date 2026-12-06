@@ -8,3 +8,4 @@ test-results/
 playwright-report/
 src-tauri/gen/schemas/
 .devdata/
+src-tauri/tauri.ci.json

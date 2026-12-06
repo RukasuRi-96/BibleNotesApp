@@ -38,7 +38,9 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
 - Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation), **Copy text** or **Copy all** (the text of every open version). You can also drag verses into the note.
 - **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
-- Inserted verse blocks can be **moved with your finger by dragging their reference bar**, and made wider with the corner handle. With the pen you can write over them; to move them with the pen, hold its side button or use the lasso. Tap a block to select it; its toolbar has *Open in Bible*, copy, cut, duplicate and delete.
+- Inserted verse blocks **move only by the dots (⋮⋮) at their top-left corner**. Drag them with your finger, or with the pen while holding its side button or using the lasso. Everywhere else on the block you can write and highlight freely. The corner handle makes a block wider.
+- **Shrink or close a long passage** so it doesn't take up the page: the buttons at the top right of a verse block show only its first few lines, or close it down to just the reference. Tap again to open it. Notes, exports and undo keep this.
+- Tap a block to select it; its toolbar has *Open in Bible*, shrink, close, copy, cut, duplicate and delete.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
 - Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
@@ -55,9 +57,11 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 
 ## Install (Windows)
 
-1. Open the repository on GitHub → **Actions** → the latest successful **Build** run → download **BibleNotes-windows-x64**. For a tagged version, use **Releases** instead.
-2. Unzip it and run `Bible Notes_0.1.0_x64-setup.exe`. It installs for your user only, with no admin rights needed.
+1. Open the [latest release](https://github.com/RukasuRi-96/BibleNotesApp/releases/latest) and download `BibleNotes_<version>_x64-setup.exe`.
+2. Run it. It installs for your user only, with no admin rights needed.
 3. The app is not code-signed yet, so Windows SmartScreen may say *"Windows protected your PC"*. Choose **More info → Run anyway**.
+
+After that the app **updates itself** (see [Updates](#updates)), so you only do this once.
 
 On first start, open **📚 Modules → Download from MySword** and install the versions you want. Do this at home, because after downloading everything works offline.
 
@@ -80,7 +84,8 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Change pen colour/size | Tap the selected pen again |
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
 | Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the round corner handle to resize |
-| Move a verse block | With your finger, drag its blue reference bar (or tap it, then drag it). With the pen: hold the side button, or use the lasso |
+| Move a verse block | Drag the dots (⋮⋮) at its top-left corner with your finger. With the pen: hold the side button (or use the lasso) and drag the dots |
+| Shrink / close a verse block | The two buttons at its top right: *shrink* shows the first few lines, *close* shows only the reference. Tap again to open it |
 | Change a verse block's width | Drag its corner square with your finger (or with the pen while using the lasso) |
 | Move / resize a picture | Tap it with your finger, then drag it, or drag the round corner handle. With the pen: lasso or side button |
 | Verse block options | Tap the block (finger or pen) for its toolbar: Open in Bible, copy, cut, duplicate, delete |
@@ -91,6 +96,16 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Scroll / zoom | One finger / two fingers, mouse wheel / Ctrl+wheel |
 | Undo / redo | Ctrl+Z / Ctrl+Y or the arrows at the top |
 | Shortcuts | Ctrl+N new note · Ctrl+S save now · Ctrl+A select all · Del delete selection · Esc leave a text box · Ctrl+Home top of page |
+
+## Updates
+
+Every new version is published on the project's [Releases page](https://github.com/RukasuRi-96/BibleNotesApp/releases). The app looks for one shortly after it starts and then every few hours (only when there is internet; it stays quiet otherwise).
+
+- With **Settings → Updates → Install updates automatically** on (the default), a new version is downloaded in the background and installed **when you close the app**. Next time you open it, it's the new version. A small notice at the bottom left also offers **Restart now** if you want it right away.
+- Turned off, the notice only tells you a new version is there; tap **Update now** when it suits you.
+- **Check for updates** in Settings looks right away.
+- Your notes, pens and settings are kept. Your notes are saved before an update is installed.
+- Safety: the app only downloads from this project's GitHub releases over HTTPS, and checks each installer's SHA-256 checksum (published with the release) before running it. A damaged or changed download is never installed.
 
 ## Getting notes into OneNote
 
@@ -161,7 +176,7 @@ npm run e2e             # in a second terminal; needs Playwright + Chromium
 
 The e2e tests expect *KJV with Strong's numbers* to be installed in the dev data folder, so the concordance checks have data. Install it with the in-app downloader first.
 
-CI (`.github/workflows/build.yml`) runs all tests and builds the Windows installer on every push.
+CI (`.github/workflows/build.yml`) runs all tests and builds the Windows installer on every push. Each build of the default branch gets the version `0.2.<run number>` and, once the tests pass, is published as a GitHub release with the installers and a `latest.json` (version, notes, installer name, SHA-256, size). Installed apps read `releases/latest/download/latest.json` to update themselves (`crates/core/src/update.rs`).
 
 ### Ideas for later
 - Sync with an Android version. Tauri 2 also targets Android, and `crates/core` plus the `.bnote` format can be reused as they are.

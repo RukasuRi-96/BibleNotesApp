@@ -1,14 +1,26 @@
 //! Desktop shell for Bible Notes. All real work happens in `biblenotes-core`;
 //! this file only wires it to the WebView through a handful of commands.
 
+use biblenotes_core::update::{self, UpdateInfo};
 use biblenotes_core::{text::percent_decode, Core};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 struct AppState(Core, Mutex<Option<RecommendedWatcher>>);
+
+/// A downloaded and verified update, waiting to be installed.
+struct PendingUpdate {
+    path: PathBuf,
+    sha256: String,
+    install_on_exit: bool,
+}
+
+#[derive(Default)]
+struct Updates(Mutex<Option<PendingUpdate>>);
 
 /// Generic JSON command – see `biblenotes_core::api::Core::call` for the list.
 #[tauri::command(async)]
@@ -100,6 +112,71 @@ fn open_folder(state: State<'_, AppState>, which: String) -> Result<(), String> 
     std::process::Command::new(program).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+// ------------------------------------------------------------------ updates (see biblenotes_core::update)
+
+fn updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_cache_dir().map(|d| d.join("updates")).map_err(|e| e.to_string())
+}
+
+/// Is a newer version published? Returns `{ current, update }` (`update` is null when up to date).
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Result<Value, String> {
+    let current = app.package_info().version.to_string();
+    let cur = current.clone();
+    let found = tauri::async_runtime::spawn_blocking(move || update::check(&cur)).await.map_err(|e| e.to_string())??;
+    Ok(serde_json::json!({ "current": current, "update": found }))
+}
+
+/// Download and verify an update; it is installed by `update_install_now`, or when the app
+/// closes if `install_on_exit` is set.
+#[tauri::command]
+async fn update_download(app: AppHandle, info: UpdateInfo, install_on_exit: bool) -> Result<String, String> {
+    let dir = updates_dir(&app)?;
+    let i = info.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        let p = update::download(&i, &dir)?;
+        update::clean(&dir, Some(&p));
+        Ok::<_, String>(p)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.state::<Updates>().0.lock().unwrap() = Some(PendingUpdate { path, sha256: info.sha256, install_on_exit });
+    Ok(info.version)
+}
+
+#[tauri::command]
+fn update_set_auto(state: State<'_, Updates>, install_on_exit: bool) {
+    if let Some(p) = state.0.lock().unwrap().as_mut() {
+        p.install_on_exit = install_on_exit;
+    }
+}
+
+/// Install the downloaded update now; the app closes and starts again when it is done.
+/// (The notes are saved by the page before it calls this.)
+#[tauri::command]
+fn update_install_now(app: AppHandle, state: State<'_, Updates>) -> Result<(), String> {
+    let pending = state.0.lock().unwrap().take().ok_or("No update has been downloaded yet.")?;
+    run_installer(&pending, true)?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Start the installer: with a small progress window and a restart afterwards, or silently
+/// (when the app is being closed anyway). The installer itself waits for the app to close.
+fn run_installer(p: &PendingUpdate, restart: bool) -> Result<(), String> {
+    update::verify_file(&p.path, &p.sha256)?;
+    #[cfg(windows)]
+    {
+        let args: &[&str] = if restart { &["/P", "/R", "/UPDATE"] } else { &["/S", "/UPDATE"] };
+        std::process::Command::new(&p.path).args(args).spawn().map(|_| ()).map_err(|e| format!("The update could not be started: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = restart;
+        Err("Updates can only be installed on Windows.".into())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -116,9 +193,33 @@ pub fn run() {
                 }
             }
             app.manage(AppState(core, Mutex::new(None)));
+            app.manage(Updates::default());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api, note_read, note_write, module_import, open_folder, export_save, watch_notes])
-        .run(tauri::generate_context!())
-        .expect("error while running Bible Notes");
+        .invoke_handler(tauri::generate_handler![
+            api,
+            note_read,
+            note_write,
+            module_import,
+            open_folder,
+            export_save,
+            watch_notes,
+            update_check,
+            update_download,
+            update_set_auto,
+            update_install_now
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while starting Bible Notes")
+        .run(|app, event| {
+            // a downloaded update is installed quietly once the app has closed
+            if let tauri::RunEvent::Exit = event {
+                let pending = app.state::<Updates>().0.lock().unwrap().take();
+                if let Some(p) = pending.filter(|p| p.install_on_exit) {
+                    if let Err(e) = run_installer(&p, false) {
+                        eprintln!("update not installed: {e}");
+                    }
+                }
+            }
+        });
 }

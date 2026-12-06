@@ -110,7 +110,7 @@ type Gesture =
     }
   | { kind: 'shape'; id: number; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'erase'; id: number; lx: number; ly: number; before: Snapshot; changed: boolean }
-  | { kind: 'lasso'; id: number; poly: number[] }
+  | { kind: 'lasso'; id: number; poly: number[]; item?: string }
   | { kind: 'move'; id: number; sx: number; sy: number; dx: number; dy: number; moved: boolean }
   | { kind: 'width'; id: number; item: string; sx: number; w0: number; w: number }
   | { kind: 'scale'; id: number; ax: number; ay: number; bx: number; by: number; f: number }
@@ -129,6 +129,8 @@ const HANDLE = 14; // screen px
 const HANDLE_TOUCH = 30; // the resize handle's reach for a finger
 
 let clipboard: { strokes: Stroke[]; items: Item[] } | null = null;
+
+const isVerse = (it: Item) => it.type === 'text' && !!it.verse;
 
 export class InkEngine {
   private doc!: NoteDoc;
@@ -579,6 +581,9 @@ export class InkEngine {
     this.lastPointerType = e.pointerType;
     this.markInput(e);
     if (target.closest('.no-ink')) return; // floating toolbars etc.
+    // a verse block's open / shrink / close buttons work with a finger, the mouse, or the pen with
+    // the lasso; otherwise the pen writes over them
+    if (target.closest('.vbtn') && (e.pointerType !== 'pen' || this.effectiveTool(e) === 'lasso')) return;
 
     if (e.pointerType === 'pen') this.penNear = performance.now();
 
@@ -634,7 +639,7 @@ export class InkEngine {
 
     const kind = this.effectiveTool(e);
     if (kind === 'text') {
-      if (target.closest('.item-text .body, .vref, .grip, .wgrip')) return; // typing / clicking inside a text box
+      if (target.closest('.item-text .body, .vgrip, .grip, .wgrip')) return; // typing / clicking inside a text box
       e.preventDefault();
       // the box is created on pointer-up: focusing it now would be undone by the click's own focus handling
       const p = this.local(e);
@@ -696,6 +701,12 @@ export class InkEngine {
         // grab a handle or the current selection, pick an item, or start a new lasso
         if (this.grabSelection(e.pointerId, pp, touch)) break;
         const hit = this.hitItem(pp.x, pp.y);
+        if (hit && isVerse(hit)) {
+          // verse blocks move only by their dots handle: a tap selects, a drag draws a lasso
+          this.clearSelection();
+          this.gesture = { kind: 'lasso', id: e.pointerId, poly: [pp.x, pp.y], item: hit.id };
+          break;
+        }
         if (hit) {
           this.selectWith(new Set(), new Set([hit.id]));
           this.gesture = { kind: 'move', id: e.pointerId, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
@@ -870,7 +881,7 @@ export class InkEngine {
         this.hover = e.pointerType === 'mouse' ? this.local(e) : null;
         break;
       case 'lasso':
-        this.finishLasso(g.poly);
+        this.finishLasso(g.poly, g.item);
         break;
       case 'move':
         // the block stays selected afterwards, so its toolbar (copy, cut, delete, open in Bible …) can be used
@@ -1177,7 +1188,8 @@ export class InkEngine {
     return null;
   }
 
-  private finishLasso(poly: number[]) {
+  private finishLasso(poly: number[], tapItem?: string) {
+    if (poly.length < 6 && tapItem) return this.selectWith(new Set(), new Set([tapItem]));
     if (poly.length < 6) {
       // a tap: select the stroke under the pen, if any
       const [x, y] = poly;
@@ -1286,13 +1298,35 @@ export class InkEngine {
     const hs = (touch ? HANDLE_TOUCH : HANDLE) / this.view.zoom;
     if (Math.abs(pp.x - b.x1) < hs && Math.abs(pp.y - b.y1) < hs) {
       this.gesture = { kind: 'scale', id, ax: b.x0, ay: b.y0, bx: b.x1, by: b.y1, f: 1 };
-    } else if (contains(b, pp.x, pp.y, 4 / this.view.zoom)) {
+    } else if (contains(b, pp.x, pp.y, 4 / this.view.zoom) && !this.onlyVerses()) {
+      // (verse blocks move only by their dots handle, so writing or scrolling over them is safe)
       this.gesture = { kind: 'move', id, sx: pp.x, sy: pp.y, dx: 0, dy: 0, moved: false };
       this.staticDirty = true;
     } else return false;
     this.liveDirty = true;
     this.schedule();
     return true;
+  }
+
+  private onlyVerses() {
+    const sel = this.sel;
+    if (!sel || sel.strokes.size) return false;
+    return this.items.every((it) => !sel.items.has(it.id) || isVerse(it));
+  }
+
+  /** open, shrink to a few lines, or close (only the reference shows) a verse block */
+  setFold(id: string, fold: 'short' | 'closed' | undefined) {
+    const it = this.items.find((i) => i.id === id);
+    if (!it || it.type !== 'text' || it.fold === fold) return;
+    this.syncTextFromDom();
+    const items = this.items.map((i) => {
+      if (i.id !== id || i.type !== 'text') return i;
+      const { fold: _old, ...rest } = i;
+      void _old;
+      return fold ? { ...rest, fold } : rest;
+    });
+    this.commit(this.snap(), { strokes: this.strokes, items });
+    if (this.sel?.items.has(id)) this.selectWith(this.sel.strokes, this.sel.items);
   }
 
   /** drop the gesture in progress and put everything back where it was */

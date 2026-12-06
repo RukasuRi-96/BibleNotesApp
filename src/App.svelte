@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Toolbar from './lib/components/Toolbar.svelte';
   import AppBar from './lib/components/AppBar.svelte';
-  import { ZoomIn, ZoomOut } from '@lucide/svelte';
+  import { Download, X, ZoomIn, ZoomOut } from '@lucide/svelte';
   import NoteView from './lib/components/NoteView.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
   import BiblePanel from './lib/components/BiblePanel.svelte';
@@ -16,6 +16,7 @@
   import { checkForOutsideChanges, current, flushSave, markViewDirty, newNote, restoreSession, sanitizeTitle } from './lib/notes/session.svelte';
   import { loadModules } from './lib/bible/modules';
   import { setEsvAvailable } from './lib/bible/source';
+  import { restartAndInstall, startUpdater, updater } from './lib/updater.svelte';
 
   let engine = $state<InkEngine | null>(null);
   let noteView: NoteView;
@@ -66,6 +67,7 @@
   onMount(() => {
     updateLayout();
     window.addEventListener('resize', updateLayout);
+    startUpdater();
     void (async () => {
       await loadModules();
       try {
@@ -319,6 +321,24 @@
           <button class="pct" title="Reset zoom (Ctrl+0)" onclick={() => onZoom('reset')}>{Math.round(zoom * 100)}%</button>
           <button title="Zoom in (Ctrl++)" onclick={() => onZoom(1.2)}><ZoomIn size={18} /></button>
         </div>
+        {#if updater.available && !updater.dismissed && (updater.ready || !prefs.autoUpdate || updater.downloading)}
+          <div class="updatebox no-ink" role="status">
+            <Download size={16} />
+            <span>
+              {#if updater.downloading}
+                Downloading Bible Notes {updater.available.version}…
+              {:else if updater.ready}
+                Bible Notes {updater.ready} is ready{prefs.autoUpdate ? ' – it is installed when you close the app' : ''}.
+              {:else}
+                Bible Notes {updater.available.version} is available.
+              {/if}
+            </span>
+            {#if !updater.downloading}
+              <button class="go" onclick={() => void restartAndInstall()}>{updater.ready ? 'Restart now' : 'Update now'}</button>
+            {/if}
+            <button class="x" title="Later" aria-label="Later" onclick={() => (updater.dismissed = true)}><X size={16} /></button>
+          </div>
+        {/if}
       </div>
     </main>
   </div>
@@ -425,6 +445,45 @@
     min-width: 54px;
     font-size: 12.5px;
     font-variant-numeric: tabular-nums;
+  }
+  .updatebox {
+    position: absolute;
+    left: 14px;
+    bottom: 14px;
+    max-width: calc(100% - 200px);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    padding: 4px 4px 4px 12px;
+    font-size: 13px;
+  }
+  .updatebox .go {
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    padding: 0 12px;
+    font: inherit;
+    white-space: nowrap;
+  }
+  .updatebox .x {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    display: grid;
+    place-items: center;
+  }
+  .updatebox .x:hover {
+    background: var(--hover);
   }
   .splitter {
     flex: none;

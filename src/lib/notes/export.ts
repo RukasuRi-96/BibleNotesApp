@@ -36,6 +36,8 @@ const TEXT_CSS = `
 .verse sup{color:#3b5bdb;font-weight:600;font-size:.7em;margin-right:2px}
 .vref{font:600 13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:#3b5bdb;padding:3px 4px 4px 16px}
 .vref span{margin-left:6px;font-weight:500;opacity:.75;font-size:11px;letter-spacing:.04em}
+.short .body{max-height:calc(3*1.45em + 4px);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}
+.closed{padding-bottom:0}
 .dark .it{filter:invert(1) hue-rotate(180deg)}
 `;
 
@@ -55,7 +57,7 @@ async function textLayer(doc: NoteDoc, region: BBox, wPx: number, hPx: number, d
   for (const it of items) {
     if (it.type !== 'text') continue;
     const box = document.createElement('div');
-    box.className = it.verse ? 'it verse' : 'it';
+    box.className = it.verse ? `it verse${it.fold ? ' ' + it.fold : ''}` : 'it';
     box.setAttribute('style', `left:${it.x - region.x0}px;top:${it.y - region.y0}px;width:${it.w}px`);
     if (it.verse) {
       const ref = document.createElement('div');
@@ -66,10 +68,12 @@ async function textLayer(doc: NoteDoc, region: BBox, wPx: number, hPx: number, d
       ref.appendChild(ver);
       box.appendChild(ref);
     }
-    const body = document.createElement('div');
-    body.className = 'body';
-    body.innerHTML = it.html;
-    box.appendChild(body);
+    if (it.fold !== 'closed') {
+      const body = document.createElement('div');
+      body.className = 'body';
+      body.innerHTML = it.html;
+      box.appendChild(body);
+    }
     root.appendChild(box);
   }
   const xhtml = new XMLSerializer().serializeToString(root);

@@ -283,10 +283,10 @@ async function pixel(page, x, y) {
   check('resizing can be undone', Math.abs((await imgPos()).w - i3.w) < 0.5);
   await page.keyboard.press('Escape');
 
-  // verse blocks: the finger drags the reference bar and the width handle
-  await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1');
+  // verse blocks: only the dots in the top-left corner move them; the width handle still works
+  await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1-6');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
-  await page.waitForSelector('.pane >> nth=0 >> .v[data-v="1"].sel');
+  await page.waitForSelector('.pane >> nth=0 >> .v[data-v="6"].sel');
   await page.click('button:has-text("Insert into note")');
   await page.waitForSelector('.item-text.verse');
   await page.keyboard.press('Escape');
@@ -297,24 +297,97 @@ async function pixel(page, x, y) {
   });
   const q0 = await vpos();
   const vr = await box(page, '.item-text.verse .vref');
-  await fingerDrag([vr.x + 60, vr.y + vr.height / 2], [vr.x + 60, vr.y + vr.height / 2 + 150]);
-  const q1 = await vpos();
-  check('the finger moves a verse block by its reference bar', Math.abs(q1.y - q0.y - 150) < 3, `moved by ${Math.round(q1.y - q0.y)}`);
+  await fingerDrag([vr.x + 40, vr.y + vr.height / 2], [vr.x + 40, vr.y + vr.height / 2 + 150]);
+  const qa = await vpos();
+  check('dragging the reference with a finger does not move the block', qa.x === q0.x && qa.y === q0.y);
+  let vbody = await box(page, '.item-text.verse .body');
+  await fingerTap(cdp, vbody.x + 60, vbody.y + 20);
+  await page.waitForTimeout(300);
+  check('a finger tap selects it', (await page.locator('.viewport .selbar').count()) === 1);
+  vbody = await box(page, '.item-text.verse .body');
+  await fingerDrag([vbody.x + 60, vbody.y + 20], [vbody.x + 60, vbody.y + 170]);
+  const qb = await vpos();
+  check('even selected, dragging its text does not move it', qb.x === q0.x && qb.y === q0.y);
+  await page.keyboard.press('Escape');
   const wgb = await box(page, '.item-text.verse .wgrip');
   await fingerDrag([wgb.x + 7, wgb.y + 7], [wgb.x + 127, wgb.y + 7]);
-  const q2 = await vpos();
-  check('the finger changes the width of a verse block', q2.w > q1.w + 100, `${Math.round(q1.w)} -> ${Math.round(q2.w)}`);
+  const qw = await vpos();
+  check('the finger changes the width of a verse block', qw.w > q0.w + 100, `${Math.round(q0.w)} -> ${Math.round(qw.w)}`);
+  const grip = await box(page, '.item-text.verse .vgrip');
+  check('the dots are in the top-left corner', grip && Math.abs(grip.x - (await box(page, '.item-text.verse')).x) < 4);
+  await fingerDrag([grip.x + grip.width / 2, grip.y + grip.height / 2], [grip.x + grip.width / 2, grip.y + grip.height / 2 + 150]);
+  const q1 = await vpos();
+  check('the finger moves a verse block by its dots', Math.abs(q1.y - q0.y - 150) < 3, `moved by ${Math.round(q1.y - q0.y)}`);
+  const q2 = q1;
 
   // two fingers while moving: the move is dropped and the page zooms
-  const vb2 = await box(page, '.item-text.verse .vref');
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 8, id: 1 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 60, id: 1 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: vb2.x + 60, y: vb2.y + 60, id: 1 }, { x: vb2.x + 160, y: vb2.y + 60, id: 2 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: vb2.x + 40, y: vb2.y + 60, id: 1 }, { x: vb2.x + 200, y: vb2.y + 60, id: 2 }] });
+  const gp2 = await box(page, ".item-text.verse .vgrip");
+  const gx = gp2.x + gp2.width / 2,
+    gy = gp2.y + gp2.height / 2;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: gx, y: gy, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: gx, y: gy + 50, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: gx, y: gy + 50, id: 1 }, { x: gx + 160, y: gy + 50, id: 2 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: gx - 20, y: gy + 50, id: 1 }, { x: gx + 200, y: gy + 50, id: 2 }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await page.waitForTimeout(200);
   const q3 = await vpos();
   check('a second finger cancels the move (the page zooms instead)', Math.abs(q3.y - q2.y) < 1 && Math.abs(q3.x - q2.x) < 1, `${q2.x},${q2.y} -> ${q3.x},${q3.y}`);
+  await page.click('button[title^="Zoom"] >> nth=0').catch(() => {});
+  await page.evaluate(() => document.querySelector('.titlebox input')?.focus());
+  await page.keyboard.press('Control+Home');
+  await page.waitForTimeout(800);
+
+  // ---------------------------------------------------------- open / shrink / close a verse block
+  const vstate = () => page.evaluate(() => {
+    const el = document.querySelector('.item-text.verse');
+    return { h: el.getBoundingClientRect().height, short: el.classList.contains('short'), closed: el.classList.contains('closed') };
+  });
+  const tapOn = async (sel) => {
+    const b = await box(page, sel);
+    await fingerTap(cdp, b.x + b.width / 2, b.y + b.height / 2);
+    await page.waitForTimeout(250);
+  };
+  const s0 = await vstate();
+  await tapOn('.item-text.verse .vbtn[aria-label="Shrink to a few lines"]');
+  const s1 = await vstate();
+  check('a verse block can be shrunk to a few lines', s1.short && s1.h < s0.h - 60, `${Math.round(s0.h)} -> ${Math.round(s1.h)} px`);
+  await tapOn('.item-text.verse .vbtn[aria-label="Close"]');
+  const s2 = await vstate();
+  check('…and closed to just its reference', s2.closed && s2.h < s1.h - 20 && s2.h < 50, `${Math.round(s2.h)} px`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+  check('closing can be undone', (await vstate()).short);
+  await tapOn('.item-text.verse .vbtn[aria-label="Show the whole passage"]');
+  const s3 = await vstate();
+  check('…and opened again', !s3.short && !s3.closed && Math.abs(s3.h - s0.h) < 2, `${Math.round(s3.h)} px`);
+
+  // the selection toolbar has the same buttons
+  vbody = await box(page, '.item-text.verse .body');
+  await fingerTap(cdp, vbody.x + 60, vbody.y + 20);
+  await page.waitForTimeout(300);
+  await page.locator('.viewport .selbar button[title="Close (show only the reference)"]').tap();
+  await page.waitForTimeout(250);
+  check('the toolbar can close it', (await vstate()).closed);
+  const selBox = await box(page, '.viewport .selbar');
+  check('the toolbar stays with the closed block', !!selBox);
+
+  // the pen writes over the buttons instead of pressing them
+  await page.keyboard.press('Escape');
+  await tapOn('.titlebox input').catch(() => {});
+  const ob = await box(page, '.item-text.verse .vbtn[aria-label="Open"]');
+  await pen(cdp, [[ob.x + ob.width / 2, ob.y + ob.height / 2], [ob.x + ob.width / 2 + 1, ob.y + ob.height / 2]]);
+  await page.waitForTimeout(200);
+  check('a pen tap on the buttons does not open it', (await vstate()).closed);
+  await page.keyboard.press('Control+z');
+
+  // the state is saved with the note
+  await page.keyboard.press('Control+s');
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await page.waitForSelector('.item-text.verse');
+  await page.waitForTimeout(500);
+  check('a closed verse stays closed after reopening the note', (await vstate()).closed);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/touch-verse-closed.png` });
 
   check('no page errors', errors.length === 0, errors.join(' | '));
   await browser.close();

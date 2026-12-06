@@ -7,7 +7,20 @@
   import { bibleBridge, notesBridge, toast } from '../state.svelte';
   import { errorText } from '../backend';
   import { readClipboard } from '../clipboard';
-  import { Trash2, Copy, Scissors, BookOpen, Type, CopyPlus, GripVertical, ClipboardPaste } from '@lucide/svelte';
+  import {
+    Trash2,
+    Copy,
+    Scissors,
+    BookOpen,
+    Type,
+    CopyPlus,
+    GripVertical,
+    ClipboardPaste,
+    ChevronDown,
+    ChevronRight,
+    ChevronsDownUp,
+    ChevronsUpDown,
+  } from '@lucide/svelte';
 
   interface Props {
     tool: ToolState;
@@ -319,19 +332,49 @@
   <div class="world" bind:this={world}>
     {#each items as it (it.id)}
       {#if it.type === 'text'}
-        <div class="item item-text" class:verse={!!it.verse} data-item={it.id} style="left:{it.x}px; top:{it.y}px; width:{it.w}px">
+        <div
+          class="item item-text"
+          class:verse={!!it.verse}
+          class:short={it.fold === 'short'}
+          class:closed={it.fold === 'closed'}
+          data-item={it.id}
+          style="left:{it.x}px; top:{it.y}px; width:{it.w}px"
+        >
           {#if it.verse}
-            <!-- the reference bar is the handle: drag to move, tap to open the passage -->
-            <button
-              class="vref"
-              type="button"
-              title="Tap to select · drag with your finger to move (the pen writes over it; with the lasso the pen moves it too)"
-              onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move')}
-              onclick={(e) => e.detail === 0 && bibleBridge.openVerseItem?.(it)}
-            >
-              <GripVertical size={14} />
-              {it.verse.ref}<span class="ver">{it.verse.version}</span>
-            </button>
+            <div class="vhead">
+              <!-- only these dots move the block (finger, mouse, or the pen with the lasso) -->
+              <button
+                class="vgrip"
+                type="button"
+                title="Drag to move (finger, or the pen with the lasso / side button)"
+                aria-label="Move {it.verse.ref}"
+                onpointerdown={(e) => engine?.beginItemDrag(e, it.id, 'move')}
+              >
+                <GripVertical size={16} />
+              </button>
+              <span class="vref">{it.verse.ref}<span class="ver">{it.verse.version}</span></span>
+              {#if it.fold !== 'closed'}
+                <button
+                  class="vbtn"
+                  type="button"
+                  title={it.fold === 'short' ? 'Show the whole passage' : 'Shrink to a few lines'}
+                  aria-label={it.fold === 'short' ? 'Show the whole passage' : 'Shrink to a few lines'}
+                  onclick={() => engine?.setFold(it.id, it.fold === 'short' ? undefined : 'short')}
+                >
+                  {#if it.fold === 'short'}<ChevronsUpDown size={16} />{:else}<ChevronsDownUp size={16} />{/if}
+                </button>
+              {/if}
+              <button
+                class="vbtn"
+                type="button"
+                title={it.fold === 'closed' ? 'Open' : 'Close (show only the reference)'}
+                aria-label={it.fold === 'closed' ? 'Open' : 'Close'}
+                aria-expanded={it.fold !== 'closed'}
+                onclick={() => engine?.setFold(it.id, it.fold === 'closed' ? undefined : 'closed')}
+              >
+                {#if it.fold === 'closed'}<ChevronRight size={16} />{:else}<ChevronDown size={16} />{/if}
+              </button>
+            </div>
           {:else}
             <div
               class="grip"
@@ -367,7 +410,20 @@
   {#if selection}
     <div class="selbar no-ink" style={selBarStyle(selection)}>
       {#if selection.textItem?.verse}
+        {@const v = selection.textItem}
         <button title="Open in Bible" onclick={() => engine?.openVerseOfSelection()}><BookOpen size={18} /></button>
+        <button
+          title={v.fold === 'short' ? 'Show the whole passage' : 'Shrink to a few lines'}
+          onclick={() => engine?.setFold(v.id, v.fold === 'short' ? undefined : 'short')}
+        >
+          {#if v.fold === 'short'}<ChevronsUpDown size={18} />{:else}<ChevronsDownUp size={18} />{/if}
+        </button>
+        <button
+          title={v.fold === 'closed' ? 'Open the passage' : 'Close (show only the reference)'}
+          onclick={() => engine?.setFold(v.id, v.fold === 'closed' ? undefined : 'closed')}
+        >
+          {#if v.fold === 'closed'}<ChevronRight size={18} />{:else}<ChevronDown size={18} />{/if}
+        </button>
       {/if}
       {#if selection.textItem}
         <button title="Edit text" onclick={() => selection?.textItem && focusText(selection.textItem.id)}><Type size={18} /></button>
@@ -460,8 +516,9 @@
   .viewport:global([data-tool='text']) .item-text .body {
     pointer-events: auto;
   }
-  /* handles to move / resize boxes work with every tool */
-  .vref,
+  /* handles to move / resize / fold boxes work with every tool */
+  .vgrip,
+  .vbtn,
   .wgrip {
     pointer-events: auto;
   }
@@ -515,12 +572,14 @@
   }
   /* the pen writes over blocks and pictures: while it is in use (and not the lasso), the handles
      show no hover effect and keep the pen's dot cursor */
-  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vref,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vgrip,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vbtn,
   .viewport:global([data-input='pen']:not([data-tool='lasso'])) .wgrip,
   .viewport:global([data-input='pen']:not([data-tool='lasso'])) .grip {
     cursor: inherit;
   }
-  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vref:hover {
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vgrip:hover,
+  .viewport:global([data-input='pen']:not([data-tool='lasso'])) .vbtn:hover {
     background: none;
   }
   .viewport:global([data-input='pen']:not([data-tool='lasso'])) .item-text:hover .wgrip,
@@ -553,27 +612,60 @@
     font-size: 0.7em;
     margin-right: 2px;
   }
-  .vref {
+  .vhead {
     display: flex;
     align-items: center;
     gap: 2px;
-    width: 100%;
-    font: 600 13px var(--ui-font);
-    color: var(--accent);
-    background: none;
+    margin: -4px -4px 2px -8px;
+    min-height: 30px;
+  }
+  .vgrip,
+  .vbtn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border: 0;
-    border-radius: 4px;
-    padding: 3px 4px 4px 0;
-    cursor: grab;
-    text-align: left;
+    border-radius: 6px;
+    background: none;
+    color: var(--accent);
     touch-action: none;
   }
-  .vref:hover {
-    background: rgba(59, 91, 219, 0.08);
+  .vgrip {
+    cursor: grab;
+    opacity: 0.75;
   }
-  .vref :global(svg) {
-    opacity: 0.55;
-    flex: none;
+  .vbtn {
+    opacity: 0.6;
+  }
+  .vgrip:hover,
+  .vbtn:hover {
+    background: rgba(59, 91, 219, 0.12);
+    opacity: 1;
+  }
+  .vref {
+    flex: 1;
+    min-width: 0;
+    font: 600 13px var(--ui-font);
+    color: var(--accent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* shrunk: the first lines, fading out; closed: only the reference */
+  .item-text.short .body {
+    max-height: calc(3 * 1.45em + 4px);
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent);
+    mask-image: linear-gradient(to bottom, #000 50%, transparent);
+  }
+  .item-text.closed {
+    padding-bottom: 0;
+  }
+  .item-text.closed .body {
+    display: none;
   }
   .vref .ver {
     margin-left: 6px;

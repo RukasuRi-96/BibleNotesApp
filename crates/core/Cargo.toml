@@ -11,3 +11,4 @@ rusqlite.workspace = true
 flate2.workspace = true
 zip.workspace = true
 ureq.workspace = true
+sha2 = "0.10"

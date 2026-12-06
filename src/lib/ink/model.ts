@@ -49,6 +49,8 @@ export interface TextItem {
   h: number;
   html: string;
   verse?: VerseMeta;
+  /** verse blocks: shrunk to a few lines, or closed (only the reference shows); open when absent */
+  fold?: 'short' | 'closed';
 }
 
 export interface ImageItem {

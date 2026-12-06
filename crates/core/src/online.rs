@@ -3,6 +3,8 @@
 //!   * ESV API (api.esv.org)              – needs a free personal API key
 //!   * YouVersion Platform (api.youversion.com) – needs a free app key
 //!   * NET Bible labs API (labs.bible.org)
+//!   * this app's own GitHub releases, for updates (see `update`)
+//!
 //! Requests to any other host are refused.
 
 use crate::{err, Result};
@@ -37,10 +39,10 @@ pub fn check_url(url: &str) -> Result<()> {
     }
 }
 
-fn agent() -> ureq::Agent {
+fn agent(timeout: Duration) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_global(Some(timeout))
         .user_agent("BibleNotes/0.1 (desktop Bible notes app)")
         .tls_config(tls)
         .max_redirects(5)
@@ -50,7 +52,11 @@ fn agent() -> ureq::Agent {
 
 fn request(url: &str, headers: &[(String, String)]) -> Result<ureq::http::Response<ureq::Body>> {
     check_url(url)?;
-    let mut req = agent().get(url);
+    send(url, headers, Duration::from_secs(120))
+}
+
+fn send(url: &str, headers: &[(String, String)], timeout: Duration) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut req = agent(timeout).get(url);
     for (k, v) in headers {
         req = req.header(k.as_str(), v.as_str());
     }
@@ -66,6 +72,19 @@ fn request(url: &str, headers: &[(String, String)]) -> Result<ureq::http::Respon
 pub fn get_text(url: &str, headers: &[(String, String)]) -> Result<String> {
     let mut resp = request(url, headers)?;
     resp.body_mut().with_config().limit(20 * 1024 * 1024).read_to_string().map_err(err)
+}
+
+/// A file from this app's own GitHub releases (updates). Only that repository's release
+/// addresses are allowed; GitHub then redirects to its download servers.
+pub fn get_release_file(url: &str, limit: u64) -> Result<Vec<u8>> {
+    let prefix = format!("https://github.com/{}/releases/", crate::update::REPO);
+    if !url.starts_with(&prefix) || url.contains("..") || url.contains('?') || url.contains('#') {
+        return Err(format!("Requests to this address are not allowed: {url}"));
+    }
+    // an installer on slow Wi-Fi can take a while
+    let timeout = Duration::from_secs(if limit > 1024 * 1024 { 30 * 60 } else { 60 });
+    let mut resp = send(url, &[], timeout)?;
+    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(err)
 }
 
 pub fn get_bytes(url: &str) -> Result<Vec<u8>> {

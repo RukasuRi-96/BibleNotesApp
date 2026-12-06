@@ -6,6 +6,7 @@
   import { setEsvAvailable } from '../bible/source';
   import { library, refreshLibrary, restoreSession, flushSave } from '../notes/session.svelte';
   import type { Settings } from '../types';
+  import { autoUpdateChanged, checkForUpdate, restartAndInstall, updater } from '../updater.svelte';
 
   let s: Settings = $state({ notesRoot: '', esvApiKey: '', youversionAppKey: '' });
   let loaded = $state(false);
@@ -212,10 +213,33 @@
         {/if}
       </section>
 
+      {#if isTauri}
+        <section>
+          <h3>Updates</h3>
+          <label class="row">
+            <input type="checkbox" bind:checked={prefs.autoUpdate} onchange={autoUpdateChanged} />
+            Install updates automatically (downloaded in the background, installed when you close the app)
+          </label>
+          <div class="row">
+            <button class="btn ghost" onclick={() => checkForUpdate(true)} disabled={updater.checking || updater.downloading}>Check for updates</button>
+            {#if updater.ready || (updater.available && !updater.downloading)}
+              <button class="btn" onclick={() => restartAndInstall()}>
+                {updater.ready ? 'Restart and install' : `Install ${updater.available?.version}`}
+              </button>
+            {/if}
+          </div>
+          {#if updater.status}<p class="status">{updater.status}</p>{/if}
+          <p class="hint">
+            Installed version: {updater.current || '…'}. New versions come from the project’s GitHub page. Each download is checked
+            before it is installed. Your notes and settings are kept.
+          </p>
+        </section>
+      {/if}
+
       <section>
         <h3>About</h3>
         <p class="hint">
-          Bible Notes 0.1 · Included texts: King James Version (public domain), Berean Standard Bible (public domain), Schlachter 1951 (free
+          Bible Notes {updater.current || ''} · Included texts: King James Version (public domain), Berean Standard Bible (public domain), Schlachter 1951 (free
           for non-commercial use), Strong’s Hebrew & Greek dictionaries (public domain). Module format: MySword (mysword.info).
         </p>
       </section>

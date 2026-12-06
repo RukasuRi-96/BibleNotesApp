@@ -3,12 +3,15 @@ name: Build
 on:
   push:
     branches: ['**']
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  # every build gets its own version number; the app updates itself to newer ones
+  APP_VERSION: 0.2.${{ github.run_number }}
 
 jobs:
   test:
@@ -44,23 +47,63 @@ jobs:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - run: npm ci
-      - name: Build app and installers
-        run: npx tauri build --target x86_64-pc-windows-msvc
-      - name: Collect installers
+      - name: Set version
         shell: pwsh
+        run: Set-Content -Path src-tauri/tauri.ci.json -Value ('{"version":"' + $env:APP_VERSION + '"}')
+      - name: Build app and installers
+        run: npx tauri build --target x86_64-pc-windows-msvc --config src-tauri/tauri.ci.json
+      - name: Collect installers and update information
+        shell: pwsh
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe out/
-          Copy-Item target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi out/
+          $v = $env:APP_VERSION
+          $setup = "BibleNotes_${v}_x64-setup.exe"
+          Copy-Item (Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe | Select-Object -First 1).FullName "out/$setup"
+          Copy-Item (Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi | Select-Object -First 1).FullName "out/BibleNotes_${v}_x64_en-US.msi"
+          $file = Get-Item "out/$setup"
+          $notes = "$env:COMMIT_MESSAGE".Split("`n")[0].Trim()
+          [ordered]@{
+            version  = $v
+            notes    = $notes
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            file     = $setup
+            sha256   = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            size     = $file.Length
+          } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM out/latest.json
+          Get-Content out/latest.json
           Get-ChildItem out | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: BibleNotes-windows-x64
           path: out/*
           if-no-files-found: error
-      - name: Publish release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    name: Publish update
+    # builds of the main branch become a release; installed apps update themselves to it
+    needs: [test, windows]
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: out/*
-          draft: true
+          name: BibleNotes-windows-x64
+          path: out
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$APP_VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$tag is already published"; exit 0
+          fi
+          notes="$(jq -r .notes out/latest.json)"
+          printf '%s\n\nInstall: download **BibleNotes_%s_x64-setup.exe** below and run it. Installed apps update themselves.\n' "$notes" "$APP_VERSION" > notes.md
+          gh release create "$tag" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Bible Notes $APP_VERSION" --notes-file notes.md --latest

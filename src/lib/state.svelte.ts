@@ -70,6 +70,8 @@ export interface Prefs {
   lastNote: string | null;
   currentFolder: string;
   hideModuleTip: boolean;
+  /** download new versions in the background and install them when the app closes */
+  autoUpdate: boolean;
 }
 
 const DEFAULTS: Prefs = {
@@ -123,6 +125,7 @@ const DEFAULTS: Prefs = {
   lastNote: null,
   currentFolder: '',
   hideModuleTip: false,
+  autoUpdate: true,
 };
 
 const KEY = 'biblenotes.prefs.v1';
