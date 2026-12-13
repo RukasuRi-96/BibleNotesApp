@@ -11,9 +11,8 @@
   import type { PaneState, PaneType } from '../state.svelte';
   import { bibleSources, getBooks, getChapter, modulesOfKind, peekChapter, sourceInfo } from '../bible/source';
   import { bookName, bookShort, formatVerseList, parseRef } from '../bible/books';
-  import { escapeHtml, plainVerse } from '../bible/markup';
+  import { verseBlock, verseCopy } from '../bible/verseblock';
   import type { BookChapters, Verse } from '../types';
-  import type { VerseMeta } from '../ink/model';
   import { errorText } from '../backend';
   import { copyText } from '../clipboard';
 
@@ -207,38 +206,26 @@
     selection = verses.length ? { ...selection, verses, anchor: v } : null;
   }
 
-  function buildInsert(source: string, verses: number[], data: Verse[]): { meta: VerseMeta; html: string; text: string } {
+  function version(source: string) {
     const info = sourceInfo(source);
-    const chosen = data.filter((d) => verses.includes(d.v));
-    const html =
-      '<p>' +
-      chosen.map((d) => `<sup>${d.v}</sup>${escapeHtml(plainVerse(d.t, info?.rules ?? []))}`).join(' ') +
-      '</p>';
-    const text = chosen.map((d) => `${d.v} ${plainVerse(d.t, info?.rules ?? [])}`).join(' ');
-    const meta: VerseMeta = {
-      ref: formatVerseList(B.book, B.chapter, verses, lang),
-      version: info?.abbreviation ?? '',
-      source,
-      book: B.book,
-      chapter: B.chapter,
-      verses: [...verses],
-    };
-    return { meta, html, text };
+    return { id: source, abbreviation: info?.abbreviation ?? '', rules: info?.rules ?? [] };
   }
 
+  function buildInsert(source: string, verses: number[], data: Verse[]) {
+    return verseBlock(version(source), B.book, B.chapter, verses, data, lang);
+  }
+
+  /** "Insert into note": the next tap on the page chooses where the block goes */
   async function insertSelection(all = false) {
     if (!selection) return;
-    if (!notesBridge.insertVerse) return;
-    const list = all ? [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))] : [selection.source];
+    if (!notesBridge.placeVerses) return;
+    const sel = selection;
+    const list = all ? [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))] : [sel.source];
     try {
-      for (const s of list) {
-        const data = await getChapter(s, B.book, B.chapter);
-        const { meta, html } = buildInsert(s, selection.verses, data);
-        notesBridge.insertVerse(meta, html);
-        // let the block render so the next one is placed below it
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      }
-      selection = null;
+      const blocks = [];
+      for (const s of list) blocks.push(buildInsert(s, sel.verses, await getChapter(s, B.book, B.chapter)));
+      const placed = await notesBridge.placeVerses(blocks);
+      if (placed && selection === sel) selection = null;
     } catch (e) {
       toast(`Could not insert: ${errorText(e)}`, 'error');
     }
@@ -246,16 +233,7 @@
 
   /** "John 3:16–17 (KJV)" + the verse text; several verses get their numbers */
   function verseText(source: string, verses: number[], data: Verse[]) {
-    const info = sourceInfo(source);
-    const chosen = data.filter((d) => verses.includes(d.v));
-    const ref = `${formatVerseList(B.book, B.chapter, verses, lang)} (${info?.abbreviation ?? ''})`;
-    const one = chosen.length === 1;
-    const plain = chosen.map((d) => (one ? '' : `${d.v} `) + plainVerse(d.t, info?.rules ?? [])).join(' ');
-    const html =
-      `<p><b>${escapeHtml(ref)}</b><br>` +
-      chosen.map((d) => (one ? '' : `<sup>${d.v}</sup>`) + escapeHtml(plainVerse(d.t, info?.rules ?? []))).join(' ') +
-      '</p>';
-    return { plain: `${ref}\n${plain}`, html };
+    return verseCopy(version(source), B.book, B.chapter, verses, data, lang);
   }
 
   /** copy the selected verses as text – from the version they were selected in, or from every open version */

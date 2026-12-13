@@ -3,6 +3,7 @@
 //   node tests/e2e/touch.cjs [http://127.0.0.1:1499] [screenshot-dir]
 
 const { chromium } = require('playwright');
+const { placeVerse } = require('./helpers.cjs');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:1499';
 const SHOTS = process.argv[3] || '';
@@ -88,6 +89,7 @@ async function pixel(page, x, y) {
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   await page.waitForSelector('.pane >> nth=0 >> .v[data-v="16"].sel');
   await page.click('button:has-text("Insert into note")');
+  await placeVerse(page);
   await page.waitForSelector('.item-text.verse');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(800); // a touch right after pen or mouse use counts as the resting palm
@@ -288,6 +290,7 @@ async function pixel(page, x, y) {
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   await page.waitForSelector('.pane >> nth=0 >> .v[data-v="6"].sel');
   await page.click('button:has-text("Insert into note")');
+  await placeVerse(page);
   await page.waitForSelector('.item-text.verse');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(800);

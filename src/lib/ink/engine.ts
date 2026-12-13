@@ -163,6 +163,8 @@ export class InkEngine {
   private spaceDown = false;
   private textEditBefore: { id: string; before: Snapshot } | null = null;
   private lastTap: { x: number; y: number } | null = null;
+  /** "Insert into note": the next tap on the page chooses where the verse goes */
+  private placing: ((p: { x: number; y: number } | null) => void) | null = null;
   private lastInsert: { id: string; at: number } | null = null;
   private pendingText: { id: number; x: number; y: number; sx: number; sy: number } | null = null;
   private lastInput = 0;
@@ -235,6 +237,7 @@ export class InkEngine {
       e.preventDefault();
       // mouse right-click; touch uses its own touch-and-hold timer, the pen is left alone while writing
       if (this.lastPointerType !== 'mouse' || (e.target as HTMLElement).closest('.no-ink')) return;
+      if (this.cancelPlacing()) return;
       const p = this.local(e);
       this.openContextMenu(p);
     });
@@ -259,6 +262,7 @@ export class InkEngine {
   // ------------------------------------------------------------------ document
 
   load(doc: NoteDoc) {
+    this.cancelPlacing();
     this.commitTextEdit();
     this.doc = doc;
     this.strokes = doc.strokes;
@@ -581,6 +585,16 @@ export class InkEngine {
     this.lastPointerType = e.pointerType;
     this.markInput(e);
     if (target.closest('.no-ink')) return; // floating toolbars etc.
+    // choosing where an inserted verse goes: the pen or mouse puts it right there; a finger
+    // places it with a tap (and can still scroll first)
+    if (this.placing && (e.pointerType !== 'touch' || this.tool.fingerDraws)) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      if (e.pointerType === 'pen') this.penNear = performance.now();
+      const p = this.local(e);
+      this.endPlacing(this.screenToPage(p.x, p.y));
+      return;
+    }
     // a verse block's open / shrink / close buttons work with a finger, the mouse, or the pen with
     // the lasso; otherwise the pen writes over them
     if (target.closest('.vbtn') && (e.pointerType !== 'pen' || this.effectiveTool(e) === 'lasso')) return;
@@ -859,6 +873,7 @@ export class InkEngine {
     if (g.kind === 'pan' && g.touch && !g.moved && !cancelled && performance.now() - (g.t0 ?? 0) < 500) {
       const p = this.local(e);
       const pp = this.screenToPage(p.x, p.y);
+      if (this.endPlacing(pp)) return;
       const hit = this.hitItem(pp.x, pp.y);
       if (hit) this.selectWith(new Set(), new Set([hit.id]));
       else this.clearSelection();
@@ -1315,6 +1330,51 @@ export class InkEngine {
   }
 
   /** open, shrink to a few lines, or close (only the reference shows) a verse block */
+  /** The next tap on the page (pen, mouse or finger) chooses a spot; `done(null)` if cancelled. */
+  choosePlace(done: (p: { x: number; y: number } | null) => void) {
+    this.cancelPlacing();
+    this.commitTextEdit();
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    this.clearSelection();
+    this.placing = done;
+    this.viewport.dataset.placing = '';
+  }
+
+  /** false if nothing was waiting for a tap */
+  cancelPlacing(): boolean {
+    return this.endPlacing(null);
+  }
+
+  get isPlacing() {
+    return !!this.placing;
+  }
+
+  private endPlacing(p: { x: number; y: number } | null): boolean {
+    const done = this.placing;
+    if (!done) return false;
+    this.placing = null;
+    delete this.viewport.dataset.placing;
+    done(p);
+    return true;
+  }
+
+  /** where a block of width `w` goes when (x, y) was tapped: right there, but kept on screen */
+  fitInView(x: number, y: number, w: number) {
+    const v = this.visible();
+    const m = 8 / this.view.zoom;
+    return { x: Math.max(v.x0 + m, Math.min(x, v.x1 - w - m)), y };
+  }
+
+  /** A verse block now shows another translation (or other text) of its passage. Undoable. */
+  setVerse(id: string, verse: NonNullable<TextItem['verse']>, html: string) {
+    const it = this.items.find((i) => i.id === id);
+    if (!it || it.type !== 'text' || !it.verse) return;
+    this.syncTextFromDom();
+    const items = this.items.map((i) => (i.id === id && i.type === 'text' ? { ...i, verse, html } : i));
+    this.commit(this.snap(), { strokes: this.strokes, items });
+    if (this.sel?.items.has(id)) this.selectWith(this.sel.strokes, this.sel.items);
+  }
+
   setFold(id: string, fold: 'short' | 'closed' | undefined) {
     const it = this.items.find((i) => i.id === id);
     if (!it || it.type !== 'text' || it.fold === fold) return;
@@ -1348,7 +1408,7 @@ export class InkEngine {
 
   private longPress(pointerId: number, at: { x: number; y: number }) {
     const g = this.gesture;
-    if (g?.kind !== 'pan' || g.id !== pointerId || g.moved) return;
+    if (g?.kind !== 'pan' || g.id !== pointerId || g.moved || this.placing) return;
     this.gesture = null;
     this.openContextMenu(at);
   }

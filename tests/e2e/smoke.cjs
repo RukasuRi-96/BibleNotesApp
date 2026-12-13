@@ -8,6 +8,7 @@
 // Exits with code 1 if a check fails.
 
 const { chromium } = require('playwright');
+const { placeVerse } = require('./helpers.cjs');
 
 const BASE = process.argv[2] || 'http://127.0.0.1:1499';
 const SHOTS = process.argv[3] || null;
@@ -147,6 +148,7 @@ async function strokeCount(page) {
   const where = (await page.locator('.where').textContent()).trim();
   check('header shows John 3', where === 'John 3', where);
   await page.click('button:has-text("Insert into note")');
+  await placeVerse(page);
   await page.waitForSelector('.item-text.verse', { timeout: 5000 });
   const verseText = await page.locator('.item-text.verse').first().textContent();
   check('verse block inserted into the note', /John 3:16–17/.test(verseText) && /God so loved/.test(verseText), verseText.slice(0, 80));
@@ -154,6 +156,7 @@ async function strokeCount(page) {
   // parallel insert of all versions
   await page.locator('.pane >> nth=0 >> .v[data-v="1"]').click();
   await page.click('button:has-text("All versions")');
+  await placeVerse(page);
   await page.waitForTimeout(200);
   const blocks = await page.locator('.item-text.verse').count();
   check('"All versions" inserts one block per version', blocks === 3, `${blocks} verse blocks`);

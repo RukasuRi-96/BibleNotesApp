@@ -36,7 +36,9 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - Reads **MySword modules** (`.bbl.mybible`, `.dct.mybible`, `.cmt.mybible`), the free format of [mysword.info](https://mysword.info).
 - **Built-in MySword downloader** (📚 button): one tap installs NeÜ, NET, KJV with Strong's, Elberfelder, Luther and hundreds more.
 - Included out of the box: KJV, Schlachter 1951, Berean Standard Bible and Strong's Hebrew & Greek dictionaries.
-- Tap verses to select them, then **Insert into note**, **All versions** (one block per open translation), **Copy text** or **Copy all** (the text of every open version). You can also drag verses into the note.
+- Tap verses to select them, then **Insert into note** and **tap the spot on the page where the verse should go**. With the pen, a dashed outline shows where it will land. A finger can still scroll first; Esc or *Cancel* stops. **All versions** places one block per open translation, stacked from that spot. **Copy text** / **Copy all** copy the text instead. You can also drag verses into the note.
+- Verses that are not next to each other (e.g. 3 and 20) get a **.....** line between them, in the note and when copied. The reference reads *John 3:3,20*.
+- **Change a placed verse's translation:** tap the version name (e.g. *KJV ▾*) at the top of the block, or the version button in its toolbar, and pick another version. The same verses are shown in that version. Undo switches back.
 - **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
 - Inserted verse blocks **move only by the dots (⋮⋮) at their top-left corner**. Drag them with your finger, or with the pen while holding its side button or using the lasso. Everywhere else on the block you can write and highlight freely. The corner handle makes a block wider.
 - **Shrink or close a long passage** so it doesn't take up the page: the buttons at the top right of a verse block show only its first few lines, or close it down to just the reference. Tap again to open it. Notes, exports and undo keep this.
@@ -85,6 +87,8 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Erase | Flip the pen and use its eraser, or the eraser tool (tap again for size and mode) |
 | Select / move | Lasso tool (or hold the pen's side button), draw around the ink, then drag. Use the round corner handle to resize |
 | Move a verse block | Drag the dots (⋮⋮) at its top-left corner with your finger. With the pen: hold the side button (or use the lasso) and drag the dots |
+| Insert a verse | Select it in the Bible, tap *Insert into note*, then tap where it should go |
+| Change a verse block's translation | Tap the version name (e.g. *KJV ▾*) at its top with your finger, or tap the block and use the version button in its toolbar |
 | Shrink / close a verse block | The two buttons at its top right: *shrink* shows the first few lines, *close* shows only the reference. Tap again to open it |
 | Change a verse block's width | Drag its corner square with your finger (or with the pen while using the lasso) |
 | Move / resize a picture | Tap it with your finger, then drag it, or drag the round corner handle. With the pen: lasso or side button |

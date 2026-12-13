@@ -34,6 +34,7 @@ const TEXT_CSS = `
 .body p{margin:0 0 .4em}.body p:last-child{margin-bottom:0}
 .verse{border-left:3px solid #3b5bdb;background:rgba(59,91,219,.06);border-radius:0 6px 6px 0;padding:4px 6px 6px 8px;font-family:Cambria,Georgia,'Noto Serif',serif}
 .verse sup{color:#3b5bdb;font-weight:600;font-size:.7em;margin-right:2px}
+.verse .body p.gap{opacity:.7;font-weight:700;letter-spacing:.3em;line-height:1.1;margin:0 0 .4em}
 .vref{font:600 13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:#3b5bdb;padding:3px 4px 4px 16px}
 .vref span{margin-left:6px;font-weight:500;opacity:.75;font-size:11px;letter-spacing:.04em}
 .short .body{max-height:calc(3*1.45em + 4px);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,#000 50%,transparent);mask-image:linear-gradient(to bottom,#000 50%,transparent)}

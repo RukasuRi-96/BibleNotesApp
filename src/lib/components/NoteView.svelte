@@ -4,8 +4,10 @@
   import type { Item, TextItem, VerseMeta, ViewState } from '../ink/model';
   import { AssetUrls, prepareImage } from '../notes/images';
   import { markDirty, registerEngine } from '../notes/session.svelte';
-  import { bibleBridge, notesBridge, toast } from '../state.svelte';
+  import { bibleBridge, notesBridge, prefs, toast } from '../state.svelte';
   import { errorText } from '../backend';
+  import { bibleSources, getChapter, sourceInfo } from '../bible/source';
+  import { verseBlock } from '../bible/verseblock';
   import { readClipboard } from '../clipboard';
   import {
     Trash2,
@@ -20,6 +22,8 @@
     ChevronRight,
     ChevronsDownUp,
     ChevronsUpDown,
+    Check,
+    Languages,
   } from '@lucide/svelte';
 
   interface Props {
@@ -44,6 +48,14 @@
   /** touch-and-hold / right-click menu: screen position and page point */
   let ctxMenu = $state<{ left: number; top: number; x: number; y: number } | null>(null);
   let pasting = $state(false);
+  let zoom = $state(1);
+  /** "Insert into note": waiting for the tap that chooses where the verses go */
+  let placing = $state<{ label: string } | null>(null);
+  /** where the verse would go (pen hover / mouse), in viewport pixels */
+  let ghost = $state<{ x: number; y: number } | null>(null);
+  /** the list of Bible versions for a verse block */
+  let verMenu = $state<{ id: string; left: number; top?: number; bottom?: number } | null>(null);
+  const VERSE_W = 440;
 
   const RECOLOR = ['#1b1b1b', '#1f4fd1', '#c62828', '#2e7d32', '#ef6c00', '#6a1b9a'];
   const CLIP_MARK = '⁣bible-notes-clipboard';
@@ -59,7 +71,10 @@
         onItems: (it) => {
           items = it;
         },
-        onView: (v, byUser) => onView(v, byUser),
+        onView: (v, byUser) => {
+          zoom = v.zoom;
+          onView(v, byUser);
+        },
         onSelection: (s) => {
           selection = s;
           if (s) ctxMenu = null;
@@ -73,12 +88,20 @@
     );
     engine = e;
     registerEngine(e);
-    notesBridge.insertVerse = (meta: VerseMeta, html: string, at?: { clientX: number; clientY: number }) => {
-      if (at) {
-        const p = e.clientToPage(at.clientX, at.clientY);
-        e.insertText(p.x, p.y, html, meta);
-      } else e.insertText(undefined, undefined, html, meta);
-    };
+    notesBridge.placeVerses = (blocks) =>
+      new Promise<boolean>((resolve) => {
+        if (!blocks.length) return resolve(false);
+        const versions = blocks.map((b) => b.meta.version).filter(Boolean).join(', ');
+        placing = { label: `${blocks[0].meta.ref}${versions ? ` (${versions})` : ''}` };
+        ghost = null;
+        e.choosePlace(async (pt) => {
+          placing = null;
+          ghost = null;
+          if (!pt) return resolve(false);
+          await insertStacked(blocks, pt);
+          resolve(true);
+        });
+      });
     notesBridge.insertPlainText = (text: string) => {
       e.insertText(undefined, undefined, textToHtml(text));
     };
@@ -96,6 +119,60 @@
   $effect(() => {
     engine?.setTool($state.snapshot(tool) as ToolState);
   });
+
+  /** verse blocks from the tapped point downwards, one below the other */
+  async function insertStacked(blocks: { meta: VerseMeta; html: string }[], pt: { x: number; y: number }) {
+    if (!engine) return;
+    const p = engine.fitInView(pt.x, pt.y, VERSE_W);
+    let y = p.y;
+    for (const b of blocks) {
+      const it = engine.insertText(p.x, y, b.html, b.meta, VERSE_W);
+      // let the block render so the next one goes below its real height
+      await tick();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const el = world.querySelector<HTMLElement>(`[data-item="${CSS.escape(it.id)}"]`);
+      y = it.y + Math.max(it.h, el?.offsetHeight ?? 0) + 16 + 12;
+    }
+  }
+
+  export function cancelPlacing() {
+    return engine?.cancelPlacing() ?? false;
+  }
+
+  function onViewportMove(e: PointerEvent) {
+    if (!placing || e.pointerType === 'touch') return;
+    const r = viewport.getBoundingClientRect();
+    ghost = { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  // ---------------------------------------------------------------- Bible version of a verse block
+  function openVerMenu(id: string, anchor: HTMLElement) {
+    const r = anchor.getBoundingClientRect();
+    const v = viewport.getBoundingClientRect();
+    const left = Math.min(r.left - v.left, v.width - 300);
+    // open upwards when there is little room below
+    verMenu = v.bottom - r.bottom < 260 ? { id, left, bottom: v.bottom - r.top + 4 } : { id, left, top: r.bottom - v.top + 4 };
+  }
+
+  async function switchVersion(id: string, source: string) {
+    verMenu = null;
+    const it = items.find((i) => i.id === id);
+    if (!engine || !it || it.type !== 'text' || !it.verse || it.verse.source === source) return;
+    const v = it.verse;
+    const info = sourceInfo(source);
+    const name = info?.abbreviation ?? source;
+    try {
+      const data = await getChapter(source, v.book, v.chapter);
+      const b = verseBlock({ id: source, abbreviation: info?.abbreviation ?? '', rules: info?.rules ?? [] }, v.book, v.chapter, v.verses, data, prefs.bible.bookLang);
+      if (!b.text.trim()) {
+        toast(`${name} does not have ${v.ref}.`, 'error');
+        return;
+      }
+      engine.setVerse(id, b.meta, b.html);
+    } catch (err) {
+      toast(`Could not load ${name}: ${errorText(err)}`, 'error');
+    }
+  }
 
   /** called by App when a different note is loaded */
   export function resetAssets() {
@@ -243,7 +320,9 @@
   }
 
   function onWindowDown(e: PointerEvent) {
-    if (ctxMenu && !(e.target as HTMLElement).closest('.ctxmenu')) ctxMenu = null;
+    const t = e.target as HTMLElement;
+    if (ctxMenu && !t.closest('.ctxmenu')) ctxMenu = null;
+    if (verMenu && !t.closest('.vermenu, [data-vermenu]')) verMenu = null;
   }
 
   function onDragOver(e: DragEvent) {
@@ -326,6 +405,8 @@
   ondragover={onDragOver}
   ondragleave={() => (dropActive = false)}
   ondrop={onDrop}
+  onpointermove={onViewportMove}
+  onpointerleave={() => (ghost = null)}
   role="application"
   aria-label="Note page"
 >
@@ -352,7 +433,17 @@
               >
                 <GripVertical size={16} />
               </button>
-              <span class="vref">{it.verse.ref}<span class="ver">{it.verse.version}</span></span>
+              <span class="vref">{it.verse.ref}</span>
+              <button
+                class="vbtn vver"
+                type="button"
+                data-vermenu
+                title="Change the Bible version"
+                aria-label="Bible version {it.verse.version}. Change"
+                onclick={(ev) => openVerMenu(it.id, ev.currentTarget)}
+              >
+                {it.verse.version || '?'}<ChevronDown size={12} />
+              </button>
               {#if it.fold !== 'closed'}
                 <button
                   class="vbtn"
@@ -407,11 +498,43 @@
     </div>
   {/if}
 
+  {#if verMenu}
+    {@const cur = items.find((i) => i.id === verMenu?.id)}
+    <div class="vermenu no-ink" role="menu" style="left:{Math.max(8, verMenu.left)}px; {verMenu.top !== undefined ? `top:${verMenu.top}px` : `bottom:${verMenu.bottom}px`}">
+      {#each bibleSources() as src (src.id)}
+        {@const on = cur?.type === 'text' && cur.verse?.source === src.id}
+        <button role="menuitemradio" aria-checked={on} class:on onclick={() => verMenu && switchVersion(verMenu.id, src.id)}>
+          <span class="tick">{#if on}<Check size={15} />{/if}</span>
+          <b>{src.abbreviation}</b>
+          <span class="t">{src.title}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  {#if placing}
+    <div class="placebar no-ink" role="status">
+      <span>Tap where <b>{placing.label}</b> should go</span>
+      <button onclick={() => engine?.cancelPlacing()}>Cancel</button>
+    </div>
+    {#if ghost}
+      <div
+        class="ghost"
+        style="left:{ghost.x}px; top:{ghost.y - 12 * zoom}px; width:{VERSE_W * zoom}px; font-size:{13 * zoom}px"
+      >
+        {placing.label}
+      </div>
+    {/if}
+  {/if}
+
   {#if selection}
     <div class="selbar no-ink" style={selBarStyle(selection)}>
       {#if selection.textItem?.verse}
         {@const v = selection.textItem}
         <button title="Open in Bible" onclick={() => engine?.openVerseOfSelection()}><BookOpen size={18} /></button>
+        <button class="vertxt" title="Change the Bible version" data-vermenu onclick={(ev) => openVerMenu(v.id, ev.currentTarget)}>
+          <Languages size={17} />{v.verse?.version}
+        </button>
         <button
           title={v.fold === 'short' ? 'Show the whole passage' : 'Shrink to a few lines'}
           onclick={() => engine?.setFold(v.id, v.fold === 'short' ? undefined : 'short')}
@@ -667,12 +790,117 @@
   .item-text.closed .body {
     display: none;
   }
-  .vref .ver {
-    margin-left: 6px;
-    font-weight: 500;
-    opacity: 0.75;
-    font-size: 11px;
+  .vbtn.vver {
+    opacity: 0.85;
+    width: auto;
+    padding: 0 4px 0 6px;
+    gap: 1px;
+    display: flex;
+    align-items: center;
+    font: 500 11px var(--ui-font);
     letter-spacing: 0.04em;
+  }
+  .vermenu {
+    position: absolute;
+    z-index: 7;
+    width: 290px;
+    max-height: min(420px, 70%);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 4px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+  }
+  .vermenu button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 10px 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: inherit;
+    text-align: left;
+    font: 14px var(--ui-font);
+  }
+  .vermenu button:hover {
+    background: var(--hover);
+  }
+  .vermenu button.on {
+    background: var(--active);
+  }
+  .vermenu .tick {
+    width: 16px;
+    flex: none;
+    color: var(--accent);
+  }
+  .vermenu b {
+    flex: none;
+    min-width: 44px;
+  }
+  .vermenu .t {
+    color: var(--muted);
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .viewport:global([data-placing]) {
+    cursor: crosshair !important;
+  }
+  .placebar {
+    position: absolute;
+    z-index: 6;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 4px 4px 14px;
+    background: var(--accent);
+    color: #fff;
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    font: 14px var(--ui-font);
+  }
+  .placebar button {
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.2);
+    color: #fff;
+    font: 600 14px var(--ui-font);
+  }
+  .ghost {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    padding: 0.5em 0.7em;
+    border: 2px dashed var(--accent);
+    border-left-width: 3px;
+    border-radius: 0 6px 6px 0;
+    background: rgba(59, 91, 219, 0.08);
+    color: var(--accent);
+    font-family: var(--ui-font);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .item-text.verse .body :global(p.gap) {
+    opacity: 0.7;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    line-height: 1.1;
+    margin: 0 0 0.4em;
   }
   .ctxmenu {
     position: absolute;
@@ -726,6 +954,14 @@
   }
   .selbar button:hover {
     background: var(--hover);
+  }
+  .selbar button.vertxt {
+    width: auto;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px 0 7px;
+    font: 600 12.5px var(--ui-font);
   }
   .selbar .danger {
     color: var(--danger);

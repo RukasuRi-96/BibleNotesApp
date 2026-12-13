@@ -241,7 +241,7 @@
       e.preventDefault();
       engine.deleteSelection();
     } else if (e.key === 'Escape') {
-      engine.clearSelection();
+      if (!engine.cancelPlacing()) engine.clearSelection();
     } else if (!ctrl && !e.altKey && e.key.length === 1 && !app.showModules && !app.showSettings) {
       // typing anywhere on the page starts a text box
       e.preventDefault();

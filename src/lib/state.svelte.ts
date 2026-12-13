@@ -202,7 +202,8 @@ export function toast(text: string, kind: Toast['kind'] = 'info', ms = 3500) {
 
 /** Implemented by the note view; used by the Bible panel. */
 export const notesBridge: {
-  insertVerse?: (meta: VerseMeta, html: string, at?: { clientX: number; clientY: number }) => void;
+  /** let the user tap where the verse blocks go (stacked); false if they cancelled */
+  placeVerses?: (blocks: { meta: VerseMeta; html: string }[]) => Promise<boolean>;
   insertPlainText?: (text: string) => void;
 } = {};
 

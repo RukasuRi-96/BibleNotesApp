@@ -3,6 +3,7 @@
 //   node tests/e2e/sync.cjs [http://127.0.0.1:1499] [devserver-data-dir]
 
 const { chromium } = require('playwright');
+const { placeVerse } = require('./helpers.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -49,6 +50,7 @@ async function pen(cdp, pts) {
   await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   await page.click('button:has-text("Insert into note")');
+  await placeVerse(page);
   await page.keyboard.press('Control+s');
   await page.waitForTimeout(800);
   const otherBytes = await read('Sync other device.bnote');

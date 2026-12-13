@@ -3,6 +3,7 @@
 //   node tests/e2e/onenote.cjs [http://127.0.0.1:1499] [output-dir]
 
 const { chromium } = require('playwright');
+const { placeVerse } = require('./helpers.cjs');
 const fs = require('fs');
 const path = require('path');
 
@@ -106,6 +107,7 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   await page.fill('input[aria-label="Go to reference"]', 'Psalm 23:1');
   await page.press('input[aria-label="Go to reference"]', 'Enter');
   await page.click('button:has-text("Insert into note")');
+  await placeVerse(page);
   await page.waitForSelector('.item-text.verse');
   const inkPixels = () =>
     page.evaluate(() => {
