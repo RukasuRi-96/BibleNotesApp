@@ -26,7 +26,7 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - **Touch and hold** on empty paper for *Paste*, like OneNote. It pastes text, a picture or ink you copied, right where your finger is. Right-click does the same with a mouse.
 - Ruled, grid, dotted or plain paper in white, cream, dark grey or **black**. On dark or black paper your ink and typed text are shown bright, as in OneNote: black becomes white, dark blue becomes light blue, and so on.
 - Unlimited undo/redo and automatic saving. You never press Save.
-- **My notes**: a pop-out list of your earlier notes and folders. It stays out of the way while you write and closes when you pick a note or start writing.
+- **My notes**: a pop-out list of your earlier notes and folders, **newest first** (by the date shown next to each note, i.e. when it was last changed; folders stay at the top, A–Z). It stays out of the way while you write and closes when you pick a note or start writing.
 - **Export for OneNote:** copy the page as a picture (then Ctrl+V in OneNote), or save it as PDF or PNG. See below.
 
 **Bible (left side, or right if you prefer)**

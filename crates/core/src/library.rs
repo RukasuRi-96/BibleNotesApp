@@ -73,7 +73,7 @@ impl Library {
         Ok(self.root.join(p))
     }
 
-    /// All folders and notes, depth-first, folders before files.
+    /// All folders and notes, depth-first: folders first (A–Z), then notes, newest first.
     pub fn list(&self) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         self.walk(&self.root, "", 0, &mut out)?;
@@ -95,7 +95,14 @@ impl Library {
                 items.push((md.is_dir(), name, md));
             }
         }
-        items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+        let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase());
+        items.sort_by(|a, b| {
+            b.0.cmp(&a.0).then_with(|| match a.0 {
+                true => by_name(&a.1, &b.1),
+                // notes: the most recently changed first
+                false => b.2.modified().ok().cmp(&a.2.modified().ok()).then_with(|| by_name(&a.1, &b.1)),
+            })
+        });
         for (is_dir, name, md) in items {
             let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             out.push(Entry {
@@ -293,6 +300,34 @@ mod tests {
         assert!(kept.iter().any(|n| n.ends_with("-C.bnote")));
         let names: Vec<String> = l.list().unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, vec!["Sermons", "A"]);
+    }
+
+    #[test]
+    fn notes_are_listed_newest_first() {
+        let l = lib("order");
+        let day = std::time::Duration::from_secs(86_400);
+        let now = std::time::SystemTime::now();
+        for (name, days_ago) in [("Apple", 3), ("Sunday, December 6", 13), ("Sunday, December 13", 6), ("Zebra", 0)] {
+            l.write(&format!("{name}.bnote"), b"x").unwrap();
+            let f = fs::File::options().write(true).open(l.root().join(format!("{name}.bnote"))).unwrap();
+            f.set_modified(now - day * days_ago).unwrap();
+        }
+        l.write("Old sermons/Z.bnote", b"x").unwrap();
+        l.write("Archive/Y.bnote", b"x").unwrap();
+        let names: Vec<String> = l.list().unwrap().into_iter().map(|e| e.path).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Archive",
+                "Archive/Y.bnote",
+                "Old sermons",
+                "Old sermons/Z.bnote",
+                "Zebra.bnote",
+                "Apple.bnote",
+                "Sunday, December 13.bnote",
+                "Sunday, December 6.bnote"
+            ]
+        );
     }
 
     #[test]

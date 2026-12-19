@@ -25,7 +25,8 @@
 
   const rows = $derived.by(() => {
     const q = filter.trim().toLowerCase();
-    if (q) return library.entries.filter((e) => !e.isDir && e.name.toLowerCase().includes(q));
+    // search results from all folders: the most recently changed first, like the list itself
+    if (q) return library.entries.filter((e) => !e.isDir && e.name.toLowerCase().includes(q)).sort((a, b) => b.modified - a.modified);
     return library.entries.filter((e) => !hiddenByCollapse(e));
   });
 
