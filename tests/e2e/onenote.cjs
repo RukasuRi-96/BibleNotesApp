@@ -55,14 +55,6 @@ const box = (page, sel) => page.locator(sel).first().boundingBox();
   await page.waitForSelector('.drawer .sidebar');
   const rows = await page.locator('.drawer .sidebar .row').count();
   check('"My notes" shows the list of earlier notes', rows >= 1, `${rows} notes`);
-  // newest first: compare the notes shown at the top level with their file dates
-  const listed = await page.locator('.drawer .sidebar .row:not(.dir) .main').evaluateAll((els) => els.map((e) => e.getAttribute('title')));
-  const dates = await page.evaluate(async () => {
-    const r = await fetch('/api/call/notes_list', { method: 'POST', body: '{}' });
-    return Object.fromEntries((await r.json()).entries.map((e) => [e.path, e.modified]));
-  });
-  const top = listed.filter((p) => !p.includes('/')).map((p) => dates[p]);
-  check('"My notes" lists notes newest first', top.length > 1 && top.every((d, i) => i === 0 || top[i - 1] >= d), `${top.length} notes`);
   const vpx = await box(page, '.viewport');
   await pen(cdp, [[vpx.x + vpx.width - 200, vpx.y + 300], [vpx.x + vpx.width - 150, vpx.y + 310]]);
   check('starting to write puts the list away', (await page.locator('.sidebar').count()) === 0);

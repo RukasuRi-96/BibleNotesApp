@@ -3,11 +3,13 @@
 //! All paths coming from the UI are *relative* to the library root and use `/`
 //! as separator; they are validated so nothing outside the root can be touched.
 
-use crate::{err, Result};
-use serde::Serialize;
+use crate::{err, notedate, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const NOTE_EXT: &str = "bnote";
@@ -22,6 +24,10 @@ pub struct Entry {
     /// milliseconds since the Unix epoch
     pub modified: u64,
     pub size: u64,
+    /// when the note was first made (from inside the note; the file date if unknown)
+    pub created: u64,
+    /// the note's date, used for sorting: the date in its title, otherwise `created`
+    pub date: u64,
 }
 
 /// Last-modified time and size of a note file – used to notice when a sync
@@ -38,13 +44,29 @@ pub struct Library {
     /// deleted notes are kept here – outside the notes folder, so a sync
     /// service does not upload the deleted notes again
     trash: PathBuf,
+    /// creation dates read from inside the notes, kept while the file is unchanged
+    created: Mutex<HashMap<PathBuf, (FileStat, u64)>>,
 }
 
 impl Library {
     pub fn new(root: impl Into<PathBuf>, trash: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(err)?;
-        Ok(Self { root, trash: trash.into() })
+        Ok(Self { root, trash: trash.into(), created: Mutex::default() })
+    }
+
+    /// When a note was made: `created` in its note.json (remembered until the file changes),
+    /// or the file's date if it cannot be read.
+    fn created_of(&self, path: &Path, md: &fs::Metadata) -> u64 {
+        let stat = stat_of(md);
+        if let Some((s, c)) = self.created.lock().unwrap().get(path) {
+            if *s == stat {
+                return *c;
+            }
+        }
+        let c = read_created(path).filter(|&c| c > 0).unwrap_or(stat.modified);
+        self.created.lock().unwrap().insert(path.to_path_buf(), (stat, c));
+        c
     }
 
     pub fn root(&self) -> &Path {
@@ -73,7 +95,8 @@ impl Library {
         Ok(self.root.join(p))
     }
 
-    /// All folders and notes, depth-first: folders first (A–Z), then notes, newest first.
+    /// All folders and notes, depth-first: folders first (A–Z), then notes by their date,
+    /// newest first (see `notedate`).
     pub fn list(&self) -> Result<Vec<Entry>> {
         let mut out = Vec::new();
         self.walk(&self.root, "", 0, &mut out)?;
@@ -84,36 +107,44 @@ impl Library {
         if depth > 6 {
             return Ok(());
         }
-        let mut items: Vec<(bool, String, fs::Metadata)> = Vec::new();
+        let mut items: Vec<Entry> = Vec::new();
         for e in fs::read_dir(dir).map_err(err)?.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with('.') {
                 continue;
             }
             let Ok(md) = e.metadata() else { continue };
-            if md.is_dir() || name.to_ascii_lowercase().ends_with(&format!(".{NOTE_EXT}")) {
-                items.push((md.is_dir(), name, md));
+            let is_dir = md.is_dir();
+            if !is_dir && !name.to_ascii_lowercase().ends_with(&format!(".{NOTE_EXT}")) {
+                continue;
             }
+            let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let title = if is_dir { name.clone() } else { name[..name.len() - NOTE_EXT.len() - 1].to_string() };
+            let modified = stat_of(&md).modified;
+            let created = if is_dir { modified } else { self.created_of(&e.path(), &md) };
+            items.push(Entry {
+                date: if is_dir { modified } else { notedate::note_date(&title, created) },
+                path,
+                name: title,
+                is_dir,
+                modified,
+                size: if is_dir { 0 } else { md.len() },
+                created,
+            });
         }
-        let by_name = |a: &str, b: &str| a.to_lowercase().cmp(&b.to_lowercase());
+        let by_name = |a: &Entry, b: &Entry| a.name.to_lowercase().cmp(&b.name.to_lowercase());
         items.sort_by(|a, b| {
-            b.0.cmp(&a.0).then_with(|| match a.0 {
-                true => by_name(&a.1, &b.1),
-                // notes: the most recently changed first
-                false => b.2.modified().ok().cmp(&a.2.modified().ok()).then_with(|| by_name(&a.1, &b.1)),
+            b.is_dir.cmp(&a.is_dir).then_with(|| match a.is_dir {
+                true => by_name(a, b),
+                // notes: the newest date first; notes of the same day by when they were made
+                false => b.date.cmp(&a.date).then(b.created.cmp(&a.created)).then_with(|| by_name(a, b)),
             })
         });
-        for (is_dir, name, md) in items {
-            let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
-            out.push(Entry {
-                path: path.clone(),
-                name: if is_dir { name.clone() } else { name[..name.len() - NOTE_EXT.len() - 1].to_string() },
-                is_dir,
-                modified: md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
-                size: if is_dir { 0 } else { md.len() },
-            });
-            if is_dir {
-                self.walk(&dir.join(&name), &path, depth + 1, out)?;
+        for e in items {
+            let sub = e.is_dir.then(|| (dir.join(&e.name), e.path.clone()));
+            out.push(e);
+            if let Some((d, p)) = sub {
+                self.walk(&d, &p, depth + 1, out)?;
             }
         }
         Ok(())
@@ -260,6 +291,19 @@ pub fn sanitize_file_stem(s: &str) -> String {
     out
 }
 
+/// `created` from a note's note.json (ms since 1970), without reading the rest of the note.
+fn read_created(path: &Path) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Head {
+        created: Option<f64>,
+    }
+    let mut zip = zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
+    let mut json = String::new();
+    zip.by_name("note.json").ok()?.take(64 * 1024 * 1024).read_to_string(&mut json).ok()?;
+    let head: Head = serde_json::from_str(&json).ok()?;
+    head.created.filter(|c| c.is_finite() && *c > 0.0).map(|c| c as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,32 +346,58 @@ mod tests {
         assert_eq!(names, vec!["Sermons", "A"]);
     }
 
+    /// a minimal note file with `created` in its note.json
+    fn note_bytes(created: u64) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut z = zip::ZipWriter::new(&mut buf);
+        z.start_file("note.json", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(format!(r#"{{"version":1,"title":"x","created":{created},"modified":{created}}}"#).as_bytes()).unwrap();
+        z.finish().unwrap();
+        buf.into_inner()
+    }
+
     #[test]
-    fn notes_are_listed_newest_first() {
+    fn notes_are_listed_by_their_date_not_by_name_or_last_change() {
         let l = lib("order");
-        let day = std::time::Duration::from_secs(86_400);
-        let now = std::time::SystemTime::now();
-        for (name, days_ago) in [("Apple", 3), ("Sunday, December 6", 13), ("Sunday, December 13", 6), ("Zebra", 0)] {
-            l.write(&format!("{name}.bnote"), b"x").unwrap();
-            let f = fs::File::options().write(true).open(l.root().join(format!("{name}.bnote"))).unwrap();
-            f.set_modified(now - day * days_ago).unwrap();
+        let day = 86_400_000u64;
+        let dec = |d: u64| 1_796_083_200_000 + (d - 1) * day; // 1 December 2026, 00:00 UTC
+        // (title, created, last changed): writing on an old note later must not move it
+        let notes = [
+            ("Sunday, 6 December 2026", dec(6), dec(24)),
+            ("Sunday, 20 December 2026", dec(20), dec(20)),
+            ("Sunday, December 13, 2026", dec(13), dec(14)),
+            ("Pece drafts", dec(12), dec(23)),
+            ("Sunday, 15 November 2026", dec(6), dec(18)),
+        ];
+        for (title, created, changed) in notes {
+            l.write(&format!("{title}.bnote"), &note_bytes(created)).unwrap();
+            let f = fs::File::options().write(true).open(l.root().join(format!("{title}.bnote"))).unwrap();
+            f.set_modified(UNIX_EPOCH + std::time::Duration::from_millis(changed)).unwrap();
         }
-        l.write("Old sermons/Z.bnote", b"x").unwrap();
-        l.write("Archive/Y.bnote", b"x").unwrap();
-        let names: Vec<String> = l.list().unwrap().into_iter().map(|e| e.path).collect();
+        l.write("Qt/Monday, 14 December 2026.bnote", &note_bytes(dec(14))).unwrap();
+        l.write("Godi/Sunday, 29 November 2026.bnote", &note_bytes(dec(1))).unwrap();
+        let list = l.list().unwrap();
+        let names: Vec<&str> = list.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(
             names,
             vec![
-                "Archive",
-                "Archive/Y.bnote",
-                "Old sermons",
-                "Old sermons/Z.bnote",
-                "Zebra.bnote",
-                "Apple.bnote",
-                "Sunday, December 13.bnote",
-                "Sunday, December 6.bnote"
+                "Godi",
+                "Godi/Sunday, 29 November 2026.bnote",
+                "Qt",
+                "Qt/Monday, 14 December 2026.bnote",
+                "Sunday, 20 December 2026.bnote",
+                "Sunday, December 13, 2026.bnote",
+                "Pece drafts.bnote",
+                "Sunday, 6 December 2026.bnote",
+                "Sunday, 15 November 2026.bnote",
             ]
         );
+        let pece = list.iter().find(|e| e.name == "Pece drafts").unwrap();
+        assert_eq!((pece.created, pece.date), (dec(12), dec(12)));
+        // a note that cannot be read falls back to its file date
+        l.write("Broken.bnote", b"not a zip").unwrap();
+        let broken = l.list().unwrap().into_iter().find(|e| e.name == "Broken").unwrap();
+        assert_eq!(broken.created, broken.modified);
     }
 
     #[test]

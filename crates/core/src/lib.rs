@@ -3,6 +3,7 @@
 pub mod api;
 pub mod library;
 pub mod modules;
+pub mod notedate;
 pub mod online;
 pub mod text;
 pub mod update;

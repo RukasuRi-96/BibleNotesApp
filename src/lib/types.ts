@@ -74,6 +74,10 @@ export interface LibraryEntry {
   isDir: boolean;
   modified: number;
   size: number;
+  /** when the note was first made */
+  created?: number;
+  /** the note's date (the date in its title, otherwise when it was made); the list is sorted by it */
+  date?: number;
 }
 
 export interface LibraryListing {

@@ -25,16 +25,25 @@
 
   const rows = $derived.by(() => {
     const q = filter.trim().toLowerCase();
-    // search results from all folders: the most recently changed first, like the list itself
-    if (q) return library.entries.filter((e) => !e.isDir && e.name.toLowerCase().includes(q)).sort((a, b) => b.modified - a.modified);
+    // search results from all folders: newest date first, like the list itself
+    if (q) return library.entries.filter((e) => !e.isDir && e.name.toLowerCase().includes(q)).sort((a, b) => noteDate(b) - noteDate(a));
     return library.entries.filter((e) => !hiddenByCollapse(e));
   });
 
-  function fmtDate(ms: number) {
+  /** the date the list is sorted by: the date in the note's title, otherwise when it was made */
+  function noteDate(e: LibraryEntry) {
+    return e.date ?? e.modified;
+  }
+
+  function fmtDay(ms: number) {
     const d = new Date(ms);
     const today = new Date();
-    if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    if (d.toDateString() === today.toDateString()) return 'Today';
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  }
+
+  function lastChanged(ms: number) {
+    return new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
   function startRename(e: LibraryEntry) {
@@ -156,10 +165,10 @@
             <span class="name">{e.name}</span>
           </button>
         {:else}
-          <button class="main" onclick={() => open(e.path)} ondblclick={() => startRename(e)} title={e.path}>
+          <button class="main" onclick={() => open(e.path)} ondblclick={() => startRename(e)} title={`${e.path}\nLast changed ${lastChanged(e.modified)}`} data-path={e.path}>
             <FileText size={16} />
             <span class="name">{e.name}</span>
-            <span class="date">{fmtDate(e.modified)}</span>
+            <span class="date">{fmtDay(noteDate(e))}</span>
           </button>
         {/if}
         <button class="more" title="More" onclick={() => (menuFor = menuFor === e.path ? null : e.path)}><MoreHorizontal size={16} /></button>
