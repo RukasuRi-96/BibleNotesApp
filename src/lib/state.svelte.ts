@@ -72,6 +72,8 @@ export interface Prefs {
   hideModuleTip: boolean;
   /** download new versions in the background and install them when the app closes */
   autoUpdate: boolean;
+  /** new verse blocks in notes show one verse per line */
+  verseLines: boolean;
 }
 
 const DEFAULTS: Prefs = {
@@ -126,6 +128,7 @@ const DEFAULTS: Prefs = {
   currentFolder: '',
   hideModuleTip: false,
   autoUpdate: true,
+  verseLines: false,
 };
 
 const KEY = 'biblenotes.prefs.v1';

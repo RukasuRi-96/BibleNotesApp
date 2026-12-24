@@ -1389,6 +1389,21 @@ export class InkEngine {
     if (this.sel?.items.has(id)) this.selectWith(this.sel.strokes, this.sel.items);
   }
 
+  /** verse blocks: one verse per line, or the verses running on as a paragraph */
+  setVerseLines(id: string, lines: boolean) {
+    const it = this.items.find((i) => i.id === id);
+    if (!it || it.type !== 'text' || !it.verse || !!it.lines === lines) return;
+    this.syncTextFromDom();
+    const items = this.items.map((i) => {
+      if (i.id !== id || i.type !== 'text') return i;
+      const { lines: _old, ...rest } = i;
+      void _old;
+      return lines ? { ...rest, lines: true as const } : rest;
+    });
+    this.commit(this.snap(), { strokes: this.strokes, items });
+    if (this.sel?.items.has(id)) this.selectWith(this.sel.strokes, this.sel.items);
+  }
+
   /** drop the gesture in progress and put everything back where it was */
   private abortGesture() {
     const g = this.gesture;
@@ -1617,11 +1632,12 @@ export class InkEngine {
     if (x < left || x + Math.min(w, this.w / z) > right) this.setView({ ...this.view, x: Math.max(-40, x - 40 / z) });
   }
 
-  insertText(x?: number, y?: number, html = '', verse?: TextItem['verse'], width?: number): TextItem {
+  insertText(x?: number, y?: number, html = '', verse?: TextItem['verse'], width?: number, lines = false): TextItem {
     this.commitTextEdit();
     const w = width ?? (verse ? 440 : 360);
     const p = x !== undefined && y !== undefined ? { x, y: y - 12 } : this.insertionPoint(w);
     const item: TextItem = { id: newId('t'), type: 'text', x: p.x, y: p.y, w, h: verse ? 80 : 28, html, verse };
+    if (verse && lines) item.lines = true;
     this.commit(this.snap(), { strokes: this.strokes, items: [...this.items, item] });
     this.lastInsert = { id: item.id, at: performance.now() };
     this.reveal(item.x, item.y, item.w, item.h);

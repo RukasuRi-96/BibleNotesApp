@@ -142,6 +142,14 @@
       </section>
 
       <section>
+        <h3>Verses in notes</h3>
+        <label class="row">
+          <input type="checkbox" bind:checked={prefs.verseLines} /> One verse per line (each verse starts on a new line)
+        </label>
+        <p class="hint">For verses you add from now on. Each verse block on the page has its own button to switch.</p>
+      </section>
+
+      <section>
         <h3>Appearance</h3>
         <label class="row">
           Theme:

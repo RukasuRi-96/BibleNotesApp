@@ -42,7 +42,8 @@ A pen-first notes app for church, built for the **Surface Pro 9** (Windows 11, x
 - **Copy verses as text:** *Copy text*, **Ctrl+C** with verses selected, or right-click / long-press a verse → *Copy verse as text*. You get `John 3:16 (KJV)` followed by the verse. Pasting into OneNote or Word keeps a bold reference and the verse numbers.
 - Inserted verse blocks **move only by the dots (⋮⋮) at their top-left corner**. Drag them with your finger, or with the pen while holding its side button or using the lasso. Everywhere else on the block you can write and highlight freely. The corner handle makes a block wider.
 - **Shrink or close a long passage** so it doesn't take up the page: the buttons at the top right of a verse block show only its first few lines, or close it down to just the reference. Tap again to open it. Notes, exports and undo keep this.
-- Tap a block to select it; its toolbar has *Open in Bible*, shrink, close, copy, cut, duplicate and delete.
+- **One verse per line**: the list button at the top of a verse block starts every verse on a new line; tap it again for a running paragraph. *Settings → Verses in notes → One verse per line* makes it the default for verses you add. Notes, exports and undo keep this.
+- Tap a block to select it; its toolbar has *Open in Bible*, one verse per line, shrink, close, copy, cut, duplicate and delete.
 - Show Strong's numbers and tap one for its definition. **Concordance** lists every verse with that number, grouped by book.
 - Word search with `*` wildcards, "exact phrases", any/all words, and whole Bible, OT, NT or one book.
 - Right-click or long-press a word for *Look up*, *Search* or *Strong's*.
@@ -89,6 +90,7 @@ On first start, open **📚 Modules → Download from MySword** and install the 
 | Move a verse block | Drag the dots (⋮⋮) at its top-left corner with your finger. With the pen: hold the side button (or use the lasso) and drag the dots |
 | Insert a verse | Select it in the Bible, tap *Insert into note*, then tap where it should go |
 | Change a verse block's translation | Tap the version name (e.g. *KJV ▾*) at its top with your finger, or tap the block and use the version button in its toolbar |
+| One verse per line | The list button at the top of a verse block (or in its toolbar). *Settings → Verses in notes* makes it the default |
 | Shrink / close a verse block | The two buttons at its top right: *shrink* shows the first few lines, *close* shows only the reference. Tap again to open it |
 | Change a verse block's width | Drag its corner square with your finger (or with the pen while using the lasso) |
 | Move / resize a picture | Tap it with your finger, then drag it, or drag the round corner handle. With the pen: lasso or side button |

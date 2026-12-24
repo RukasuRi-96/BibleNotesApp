@@ -24,6 +24,7 @@
     ChevronsUpDown,
     Check,
     Languages,
+    ListOrdered,
   } from '@lucide/svelte';
 
   interface Props {
@@ -126,7 +127,7 @@
     const p = engine.fitInView(pt.x, pt.y, VERSE_W);
     let y = p.y;
     for (const b of blocks) {
-      const it = engine.insertText(p.x, y, b.html, b.meta, VERSE_W);
+      const it = engine.insertText(p.x, y, b.html, b.meta, VERSE_W, prefs.verseLines);
       // let the block render so the next one goes below its real height
       await tick();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -344,7 +345,7 @@
       try {
         const { meta, html } = JSON.parse(verse) as { meta: VerseMeta; html: string };
         const p = engine.clientToPage(e.clientX, e.clientY);
-        engine.insertText(p.x, p.y, html, meta);
+        engine.insertText(p.x, p.y, html, meta, undefined, prefs.verseLines);
       } catch {
         /* ignore malformed data */
       }
@@ -418,6 +419,7 @@
           class:verse={!!it.verse}
           class:short={it.fold === 'short'}
           class:closed={it.fold === 'closed'}
+          class:lines={!!it.verse && !!it.lines}
           data-item={it.id}
           style="left:{it.x}px; top:{it.y}px; width:{it.w}px"
         >
@@ -445,6 +447,16 @@
                 {it.verse.version || '?'}<ChevronDown size={12} />
               </button>
               {#if it.fold !== 'closed'}
+                <button
+                  class="vbtn vlines"
+                  type="button"
+                  title={it.lines ? 'Show the verses as a paragraph' : 'One verse per line'}
+                  aria-label="One verse per line"
+                  aria-pressed={!!it.lines}
+                  onclick={() => engine?.setVerseLines(it.id, !it.lines)}
+                >
+                  <ListOrdered size={16} />
+                </button>
                 <button
                   class="vbtn"
                   type="button"
@@ -534,6 +546,14 @@
         <button title="Open in Bible" onclick={() => engine?.openVerseOfSelection()}><BookOpen size={18} /></button>
         <button class="vertxt" title="Change the Bible version" data-vermenu onclick={(ev) => openVerMenu(v.id, ev.currentTarget)}>
           <Languages size={17} />{v.verse?.version}
+        </button>
+        <button
+          class="vlinestb"
+          title={v.lines ? 'Show the verses as a paragraph' : 'One verse per line'}
+          aria-pressed={!!v.lines}
+          onclick={() => engine?.setVerseLines(v.id, !v.lines)}
+        >
+          <ListOrdered size={18} />
         </button>
         <button
           title={v.fold === 'short' ? 'Show the whole passage' : 'Shrink to a few lines'}
@@ -735,6 +755,11 @@
     font-size: 0.7em;
     margin-right: 2px;
   }
+  /* one verse per line: a line break before every verse number but the first of a paragraph */
+  .item-text.lines .body :global(sup:not(:first-child))::before {
+    content: '\A';
+    white-space: pre;
+  }
   .vhead {
     display: flex;
     align-items: center;
@@ -762,6 +787,15 @@
   }
   .vbtn {
     opacity: 0.6;
+  }
+  /* "one verse per line" is on */
+  .vbtn[aria-pressed='true'] {
+    opacity: 1;
+    background: rgba(59, 91, 219, 0.16);
+  }
+  .selbar button.vlinestb[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
   }
   .vgrip:hover,
   .vbtn:hover {

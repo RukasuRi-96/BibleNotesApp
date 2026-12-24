@@ -51,6 +51,8 @@ export interface TextItem {
   verse?: VerseMeta;
   /** verse blocks: shrunk to a few lines, or closed (only the reference shows); open when absent */
   fold?: 'short' | 'closed';
+  /** verse blocks: each verse starts on a new line (otherwise the verses run on as a paragraph) */
+  lines?: true;
 }
 
 export interface ImageItem {
