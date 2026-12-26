@@ -74,6 +74,8 @@ export interface Prefs {
   autoUpdate: boolean;
   /** new verse blocks in notes show one verse per line */
   verseLines: boolean;
+  /** versions shown when comparing a verse; null = every installed Bible */
+  compareVersions: string[] | null;
 }
 
 const DEFAULTS: Prefs = {
@@ -129,6 +131,7 @@ const DEFAULTS: Prefs = {
   hideModuleTip: false,
   autoUpdate: true,
   verseLines: false,
+  compareVersions: null,
 };
 
 const KEY = 'biblenotes.prefs.v1';

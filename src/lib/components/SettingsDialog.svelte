@@ -3,7 +3,8 @@
   import { api, errorText, isTauri } from '../backend';
   import { app, prefs, toast, type OnlineVersion } from '../state.svelte';
   import { onlineChapter, youversionVersions, type YvVersion } from '../bible/online';
-  import { setEsvAvailable } from '../bible/source';
+  import { bibleSources, setEsvAvailable } from '../bible/source';
+  import { compareList, toggleCompare } from './CompareVersions.svelte';
   import { library, refreshLibrary, restoreSession, flushSave } from '../notes/session.svelte';
   import type { Settings } from '../types';
   import { autoUpdateChanged, checkForUpdate, restartAndInstall, updater } from '../updater.svelte';
@@ -147,6 +148,17 @@
           <input type="checkbox" bind:checked={prefs.verseLines} /> One verse per line (each verse starts on a new line)
         </label>
         <p class="hint">For verses you add from now on. Each verse block on the page has its own button to switch.</p>
+      </section>
+
+      <section class="compare-set">
+        <h3>Compare versions</h3>
+        <p class="hint">Tap a verse, then <b>Compare</b>, to see it in these versions. You can also change them in the pop-out.</p>
+        {#each bibleSources() as s (s.id)}
+          <label class="row">
+            <input type="checkbox" checked={compareList().includes(s.id)} onchange={() => toggleCompare(s.id)} />
+            <b>{s.abbreviation}</b> – {s.title}{s.online ? ' (online)' : ''}
+          </label>
+        {/each}
       </section>
 
       <section>

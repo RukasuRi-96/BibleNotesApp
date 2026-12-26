@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { FilePlus2, FolderPlus, Folder, FolderOpen, FileText, MoreHorizontal, ChevronRight, ChevronDown, Search, ExternalLink, X } from '@lucide/svelte';
-  import { library, current, openNote, newNote, createFolder, renamePath, deletePath, folderOf } from '../notes/session.svelte';
+  import { FilePlus2, FolderPlus, Folder, FolderOpen, FileText, MoreHorizontal, ChevronRight, ChevronDown, Search, ExternalLink, X, FolderInput, Home } from '@lucide/svelte';
+  import { library, current, openNote, newNote, createFolder, renamePath, deletePath, folderOf, movePath } from '../notes/session.svelte';
   import { prefs } from '../state.svelte';
   import { api, isTauri } from '../backend';
   import type { LibraryEntry } from '../types';
@@ -12,6 +12,64 @@
   let renameValue = $state('');
   let newFolderIn = $state<string | null>(null);
   let newFolderName = $state('');
+  /** the note or folder whose "Move to" list is open */
+  let moving = $state<string | null>(null);
+  /** dragging a note or folder onto another folder */
+  let dragging = $state<{ path: string; isDir: boolean } | null>(null);
+  let dropOn = $state<string | null>(null);
+
+  /** may `item` be moved into `folder`? ('' = the top of My notes) */
+  function canMoveInto(item: { path: string; isDir: boolean }, folder: string) {
+    if (folderOf(item.path) === folder) return false;
+    return !item.isDir || (folder !== item.path && !folder.startsWith(item.path + '/'));
+  }
+
+  /** the folders a note or folder can be moved to, with where it is now */
+  function moveChoices(e: LibraryEntry) {
+    const folders = ['', ...library.entries.filter((x) => x.isDir).map((x) => x.path)];
+    return folders
+      .filter((f) => !e.isDir || (f !== e.path && !f.startsWith(e.path + '/')))
+      .map((f) => ({ path: f, label: f ? f.split('/').pop()! : 'My notes (top level)', depth: f ? depth(f) + 1 : 0, here: folderOf(e.path) === f }));
+  }
+
+  async function moveTo(e: LibraryEntry, folder: string) {
+    moving = null;
+    menuFor = null;
+    if (await movePath(e.path, folder, e.isDir)) collapsed[folder] = false;
+  }
+
+  function onDragStart(ev: DragEvent, e: LibraryEntry) {
+    if (!ev.dataTransfer) return;
+    dragging = { path: e.path, isDir: e.isDir };
+    ev.dataTransfer.setData('application/x-biblenotes-note', e.path);
+    ev.dataTransfer.effectAllowed = 'move';
+  }
+
+  /** over a folder: into it; over a note: into that note's folder; over empty space: the top level */
+  function dropTarget(ev: DragEvent): string | null {
+    if (!dragging) return null;
+    const row = (ev.target as HTMLElement).closest<HTMLElement>('.row[data-row]');
+    const folder = row ? (row.dataset.dir === '1' ? row.dataset.row! : folderOf(row.dataset.row!)) : '';
+    return canMoveInto(dragging, folder) ? folder : null;
+  }
+
+  function onDragOver(ev: DragEvent) {
+    const t = dropTarget(ev);
+    dropOn = t;
+    if (t === null) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+  }
+
+  async function onDrop(ev: DragEvent) {
+    const t = dropTarget(ev);
+    const item = dragging;
+    dragging = null;
+    dropOn = null;
+    if (t === null || !item) return;
+    ev.preventDefault();
+    if (await movePath(item.path, t, item.isDir)) collapsed[t] = false;
+  }
 
   function depth(path: string) {
     return path.split('/').length - 1;
@@ -98,6 +156,7 @@
   function onWindowDown(e: PointerEvent) {
     const t = e.target as HTMLElement;
     if (menuFor && !t.closest('.rowmenu, .more')) menuFor = null;
+    if (moving && !t.closest('.rowmenu, .more')) moving = null;
     // tapping the page (or starting to write) puts the list away
     if (!t.closest('.sidebar, [data-notes-toggle]')) close();
   }
@@ -117,7 +176,15 @@
     <input placeholder="Find a note" bind:value={filter} />
   </label>
 
-  <div class="list">
+  <div
+    class="list"
+    class:droptop={dropOn === ''}
+    role="tree"
+    tabindex="-1"
+    ondragover={onDragOver}
+    ondragleave={(ev) => !(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node) && (dropOn = null)}
+    ondrop={onDrop}
+  >
     {#if newFolderIn === ''}
       <div class="row editing">
         <Folder size={16} />
@@ -139,7 +206,11 @@
         class:dir={e.isDir}
         class:current={!e.isDir && e.path === current.path}
         class:infolder={!e.isDir && folderOf(e.path) === prefs.currentFolder && prefs.currentFolder !== ''}
+        class:droptarget={e.isDir && dropOn === e.path}
+        class:dragged={dragging?.path === e.path}
         style="--depth:{filter ? 0 : depth(e.path)}"
+        data-row={e.path}
+        data-dir={e.isDir ? '1' : '0'}
       >
         {#if renaming === e.path}
           {#if e.isDir}<Folder size={16} />{:else}<FileText size={16} />{/if}
@@ -155,6 +226,9 @@
         {:else if e.isDir}
           <button
             class="main"
+            draggable="true"
+            ondragstart={(ev) => onDragStart(ev, e)}
+            ondragend={() => ((dragging = null), (dropOn = null))}
             onclick={() => {
               collapsed[e.path] = !collapsed[e.path];
               prefs.currentFolder = e.path;
@@ -165,20 +239,41 @@
             <span class="name">{e.name}</span>
           </button>
         {:else}
-          <button class="main" onclick={() => open(e.path)} ondblclick={() => startRename(e)} title={`${e.path}\nLast changed ${lastChanged(e.modified)}`} data-path={e.path}>
+          <button
+            class="main"
+            draggable="true"
+            ondragstart={(ev) => onDragStart(ev, e)}
+            ondragend={() => ((dragging = null), (dropOn = null))}
+            onclick={() => open(e.path)}
+            ondblclick={() => startRename(e)}
+            title={`${e.path}\nLast changed ${lastChanged(e.modified)}\nDrag onto a folder to move it`}
+            data-path={e.path}
+          >
             <FileText size={16} />
             <span class="name">{e.name}</span>
             <span class="date">{fmtDay(noteDate(e))}</span>
           </button>
         {/if}
-        <button class="more" title="More" onclick={() => (menuFor = menuFor === e.path ? null : e.path)}><MoreHorizontal size={16} /></button>
-        {#if menuFor === e.path}
+        <button class="more" title="More" onclick={() => ((moving = null), (menuFor = menuFor === e.path ? null : e.path))}><MoreHorizontal size={16} /></button>
+        {#if moving === e.path}
+          <div class="rowmenu moveto" role="menu" aria-label="Move {e.name} to">
+            <div class="mhead">Move “{e.name}” to:</div>
+            {#each moveChoices(e) as f (f.path)}
+              <button role="menuitem" disabled={f.here} style="--d:{f.depth}" onclick={() => moveTo(e, f.path)} data-folder={f.path}>
+                {#if f.path}<Folder size={15} />{:else}<Home size={15} />{/if}
+                <span>{f.label}</span>
+                {#if f.here}<small>here now</small>{/if}
+              </button>
+            {/each}
+          </div>
+        {:else if menuFor === e.path}
           <div class="rowmenu">
             {#if e.isDir}
               <button onclick={() => { menuFor = null; create(e.path); }}>New note here</button>
               <button onclick={() => startNewFolder(e.path)}>New folder inside</button>
             {/if}
             <button onclick={() => startRename(e)}>Rename</button>
+            <button onclick={() => ((menuFor = null), (moving = e.path))}><span class="mi"><FolderInput size={15} /> Move to…</span></button>
             <button class="danger" onclick={() => remove(e)}>Delete</button>
           </div>
         {/if}
@@ -369,6 +464,58 @@
   }
   .rowmenu button:hover {
     background: var(--hover);
+  }
+  .mi {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .moveto {
+    max-height: min(60vh, 420px);
+    overflow-y: auto;
+    min-width: 210px;
+  }
+  .mhead {
+    font-size: 12px;
+    color: var(--muted);
+    padding: 6px 10px 4px;
+    max-width: 230px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .moveto button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding-left: calc(10px + var(--d, 0) * 12px);
+  }
+  .moveto button span {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .moveto button:disabled {
+    opacity: 0.5;
+  }
+  .moveto small {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  /* dragging a note onto a folder */
+  .row.droptarget {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+    border-radius: 8px;
+  }
+  .row.dragged {
+    opacity: 0.45;
+  }
+  .list.droptop {
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 8px;
   }
   .danger {
     color: var(--danger) !important;

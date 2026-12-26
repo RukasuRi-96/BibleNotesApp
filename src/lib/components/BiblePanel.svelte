@@ -1,9 +1,10 @@
 <script lang="ts">
   import {
     ChevronLeft, ChevronRight, Columns2, Rows2, Plus, X, Link, Unlink, AArrowDown, AArrowUp, Hash, NotebookPen, Copy,
-    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote, ArrowLeftRight,
+    Layers, SlidersHorizontal, BookOpen, Search, BookA, MessageSquareQuote, ArrowLeftRight, BookCopy,
   } from '@lucide/svelte';
   import BibleText, { type WordMenu } from './BibleText.svelte';
+  import CompareVersions from './CompareVersions.svelte';
   import DictPane from './DictPane.svelte';
   import SearchPane from './SearchPane.svelte';
   import CommentaryPane from './CommentaryPane.svelte';
@@ -26,6 +27,8 @@
   let wordMenu = $state<(WordMenu & { pane: string }) | null>(null);
   let addMenu = $state(false);
   let viewMenu = $state(false);
+  /** the compare pop-out shows the selected verses in other versions */
+  let comparing = $state(false);
   const refs: Record<string, { scrollToVerse: (v: number, frac?: number) => void } | undefined> = {};
 
   const sources = $derived(bibleSources());
@@ -215,12 +218,21 @@
     return verseBlock(version(source), B.book, B.chapter, verses, data, lang);
   }
 
+  /** the versions open in panes */
+  function openSources() {
+    return [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))];
+  }
+
   /** "Insert into note": the next tap on the page chooses where the block goes */
-  async function insertSelection(all = false) {
-    if (!selection) return;
+  function insertSelection(all = false) {
+    if (selection) return insertSources(all ? openSources() : [selection.source]);
+  }
+
+  /** insert the selected verses from these versions (one block each, stacked) */
+  async function insertSources(list: string[]) {
+    if (!selection || !list.length) return;
     if (!notesBridge.placeVerses) return;
     const sel = selection;
-    const list = all ? [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))] : [sel.source];
     try {
       const blocks = [];
       for (const s of list) blocks.push(buildInsert(s, sel.verses, await getChapter(s, B.book, B.chapter)));
@@ -237,15 +249,19 @@
   }
 
   /** copy the selected verses as text – from the version they were selected in, or from every open version */
-  async function copySelection(all = false) {
-    if (!selection) return;
+  function copySelection(all = false) {
+    if (selection) return copySources(all ? openSources() : [selection.source]);
+  }
+
+  async function copySources(list: string[]) {
+    if (!selection || !list.length) return;
     const sel = selection;
-    const list = all ? [...new Set(B.panes.filter((p) => p.type === 'bible').map((p) => p.source))] : [sel.source];
     try {
       const parts = [];
       for (const s of list) parts.push(verseText(s, sel.verses, await getChapter(s, B.book, B.chapter)));
       await copyText(parts.map((x) => x.plain).join('\n\n'), parts.map((x) => x.html).join(''));
-      toast(`Copied ${formatVerseList(B.book, B.chapter, sel.verses, lang)}${all ? ` in ${list.length} versions` : ''} – paste it anywhere with Ctrl+V`);
+      const which = list.length > 1 ? ` in ${list.length} versions` : list[0] !== sel.source ? ` (${sourceInfo(list[0])?.abbreviation})` : '';
+      toast(`Copied ${formatVerseList(B.book, B.chapter, sel.verses, lang)}${which} – paste it anywhere with Ctrl+V`);
     } catch (e) {
       toast(`Could not copy: ${errorText(e)}`, 'error');
     }
@@ -260,6 +276,17 @@
       toast(`Could not copy: ${errorText(e)}`, 'error');
     }
   }
+
+  /** select one verse and show it in the other versions */
+  function compareVerse(v: number, source: string) {
+    selection = { source, verses: [v], anchor: v };
+    comparing = true;
+  }
+
+  // the pop-out belongs to a selection: it goes away with it
+  $effect(() => {
+    if (!selection) comparing = false;
+  });
 
   bibleBridge.copySelectedVerses = () => {
     if (!selection) return false;
@@ -437,6 +464,7 @@
                 <button onclick={() => { concordance(s); wordMenu = null; }}>All verses with {s}</button>
               {/each}
               <button onclick={() => { copyOneVerse(p.source, wordMenu!.verse); wordMenu = null; }}>Copy verse {wordMenu.verse} as text</button>
+              <button onclick={() => { compareVerse(wordMenu!.verse, p.source); wordMenu = null; }}>Compare verse {wordMenu.verse} in other versions</button>
               <button onclick={() => { toggleVerse(wordMenu!.verse, p.source, false); wordMenu = null; }}>Select verse {wordMenu.verse}</button>
             </div>
           {/if}
@@ -469,8 +497,26 @@
 
   {#if selection}
     <div class="selbar">
+      {#if comparing}
+        <CompareVersions
+          book={B.book}
+          chapter={B.chapter}
+          verses={selection.verses}
+          {lang}
+          onClose={() => (comparing = false)}
+          onInsert={insertSources}
+          onCopy={copySources}
+        />
+      {/if}
       <span class="what">{formatVerseList(B.book, B.chapter, selection.verses, lang)} · {sourceInfo(selection.source)?.abbreviation}</span>
       <button class="primary" onclick={() => insertSelection(false)}><NotebookPen size={17} /> Insert into note</button>
+      <button
+        class="comparebtn"
+        class:on={comparing}
+        aria-pressed={comparing}
+        onclick={() => (comparing = !comparing)}
+        title="See these verses in other Bible versions"><BookCopy size={17} /> Compare</button
+      >
       {#if B.panes.filter((p) => p.type === 'bible').length > 1}
         <button onclick={() => insertSelection(true)} title="Insert the verses from every open version"><Layers size={17} /> All versions</button>
       {/if}
@@ -747,6 +793,7 @@
     background: var(--hover);
   }
   .selbar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -779,5 +826,9 @@
   .selbar .primary {
     background: var(--accent);
     color: #fff;
+  }
+  .selbar .comparebtn.on {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
   }
 </style>

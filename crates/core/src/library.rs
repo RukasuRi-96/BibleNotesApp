@@ -198,6 +198,9 @@ impl Library {
         if b.exists() && !same_path_ignoring_case(&a, &b) {
             return Err(format!("\"{to}\" already exists"));
         }
+        if b.starts_with(&a) && a != b {
+            return Err("A folder cannot be moved into itself".into());
+        }
         if let Some(parent) = b.parent() {
             fs::create_dir_all(parent).map_err(err)?;
         }
@@ -337,6 +340,15 @@ mod tests {
         assert_eq!(l.unique_note_path("", "B").unwrap(), "B (2).bnote");
         assert!(l.rename("B.bnote", "Sermons/A.bnote").is_err());
         l.rename("B.bnote", "Sermons/C.bnote").unwrap();
+        // moving notes and folders between folders
+        l.mkdir("Archive").unwrap();
+        l.rename("Sermons/A.bnote", "Archive/A.bnote").unwrap();
+        l.rename("Archive/A.bnote", "A.bnote").unwrap();
+        l.rename("A.bnote", "Sermons/A.bnote").unwrap();
+        assert!(l.rename("Sermons", "Sermons/Inner/Sermons").is_err(), "a folder cannot go inside itself");
+        l.rename("Archive", "Sermons/Archive").unwrap();
+        l.rename("Sermons/Archive", "Archive").unwrap();
+        fs::remove_dir(l.root().join("Archive")).unwrap();
         l.delete("Sermons/C.bnote").unwrap();
         // deleted notes are kept outside the (possibly synced) notes folder
         assert!(!l.root().join(".trash").exists());

@@ -295,6 +295,57 @@ export async function renamePath(from: string, newName: string, isDir: boolean) 
   }
 }
 
+/** the name of a folder for messages ('' is the top of My notes) */
+export function folderLabel(folder: string) {
+  return folder ? folder.split('/').pop()! : 'My notes';
+}
+
+/**
+ * Move a note or folder into another folder ('' = the top of My notes). A note whose name is
+ * already taken there gets a number ("Title (2)"); the open note keeps working.
+ */
+export async function movePath(from: string, toFolder: string, isDir: boolean): Promise<boolean> {
+  if (folderOf(from) === toFolder) return false;
+  if (isDir && (toFolder === from || toFolder.startsWith(from + '/'))) {
+    toast('A folder cannot be moved into itself.', 'error');
+    return false;
+  }
+  const name = from.split('/').pop()!;
+  let to = `${toFolder ? toFolder + '/' : ''}${name}`;
+  const taken = library.entries.some((e) => e.path.toLowerCase() === to.toLowerCase());
+  if (taken && isDir) {
+    toast(`“${folderLabel(toFolder)}” already has a folder called “${name}”.`, 'error');
+    return false;
+  }
+  if (!isDir && (taken || (await api.noteExists(to).catch(() => false)))) to = await api.noteUniquePath(toFolder, name.replace(/\.bnote$/i, ''));
+  const affectsCurrent = !!current.path && (current.path === from || current.path.startsWith(from + '/'));
+  if (affectsCurrent) await flushSave();
+  try {
+    await api.noteRename(from, to);
+    if (current.path === from) {
+      current.path = to;
+      const stem = to.split('/').pop()!.replace(/\.bnote$/i, '');
+      if (stem !== name.replace(/\.bnote$/i, '')) {
+        current.title = stem;
+        markDirty();
+      }
+    } else if (current.path?.startsWith(from + '/')) {
+      current.path = to + current.path.slice(from.length);
+    }
+    if (affectsCurrent && current.path) {
+      prefs.lastNote = current.path;
+      known = { path: current.path, stat: await api.noteStat(current.path).catch(() => null) };
+    }
+    if (prefs.currentFolder === from || prefs.currentFolder.startsWith(from + '/')) prefs.currentFolder = to + prefs.currentFolder.slice(from.length);
+    await refreshLibrary();
+    toast(`Moved “${name.replace(/\.bnote$/i, '')}” to “${folderLabel(toFolder)}”.`);
+    return true;
+  } catch (e) {
+    toast(`Could not move: ${errorText(e)}`, 'error');
+    return false;
+  }
+}
+
 export async function deletePath(path: string) {
   const isCurrent = current.path === path || !!current.path?.startsWith(path + '/');
   if (isCurrent) {
